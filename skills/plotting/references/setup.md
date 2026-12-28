@@ -41,10 +41,10 @@ python -c "import matplotlib, pathlib; [p.unlink() for p in pathlib.Path(matplot
 python -c "import matplotlib, numpy; print(matplotlib.__version__, numpy.__version__)"
 ```
 
-画流程图（`--diagram`）还要 Python 包 `typst`（`pip install typst`；`uv run plot.py` 会自动装）。第一次编译会联网下载 Typst 包 fletcher，之后用本机缓存。
+按需要再装：流程图 `typst`（第一次编译会联网下载 fletcher）；结构图 `ase scipy`；示意图 `scipy`；组图 `pillow`；从 extxyz 读精度数据 `ase`。`uv run plot.py` 会自动装。
 
 ## 3. 项目里的样式文件
 
-不需要手动做。第一次在某个项目里运行 `scripts/init_figure.py` 时，会自动建 `figures/_style/pubstyle.py` 和空的 `colors.json`（用 `--dir Draw` 时是 `Draw/_style/`，之后会自动认出）。
+不需要手动做。第一次运行 `scripts/init_figure.py` 时自动建 `figures/_src/_style/`（用 `--dir Draw` 时是 `Draw/_src/_style/`，之后自动认出）。
 
-项目里的 `figures/_style/pubstyle.py` 必须和项目里装的 skill 同一版本，否则旧副本缺少新的检查，会给出假的 PASS。更新本 skill 时：先在项目里重装 skill（`install.sh --force` 或 `install.ps1 -Force`），再运行 `python <skill>/scripts/init_figure.py --update-style <项目根目录>`，然后重画该项目的全部图。只想让某个项目保持旧样式，就不要在那个项目里重装 skill。
+更新本 skill 后：先在项目里重装 skill（`install.sh --force` 或 `install.ps1 -Force`），再运行 `python <skill>/scripts/init_figure.py --update <项目>`，然后重画。1.0.0 以前的项目先用 `--migrate`。想让某个项目保持旧样式，就不要在那个项目里重装。

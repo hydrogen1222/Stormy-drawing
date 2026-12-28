@@ -1,43 +1,66 @@
 # 各类图的专门约定
 
-> 画某一类图之前只读对应那一节。所有代码片段假设已经 `import pubstyle as ps`，画图部分写在 `plot.py` 的 `draw()` 里（`ps.save_modes` 会为 normal 和 soft 各调用一次，返回 `fig`；`reg = ps.ColorRegistry()` 也在 `draw()` 里取）。读数据和写 README 放在 `draw()` 外面，只做一次。
-> 可运行的完整例子（假数据）在 `examples/demo_all_types.py`。
+> 只读要画的那一节。代码片段假设已经 `import pubstyle as ps`、`import pubplots as pl`；画图写在 `draw()` 里（每种色调调用一次），读数据写在外面。
+> "写进说明"都是指 `plot.py` 开头那几行。能运行的例子（合成数据）：`examples/demo_all_types.py`、`examples/demo_new_types.py`。
+
+## 轴标题速查
+
+照高水平论文的写法定的（2026-12 核对过原图，出处在文末）。
+
+| 图 | 横轴 | 纵轴 |
+|---|---|---|
+| MSD | `Lag time τ (ps)`，对数 | `Li MSD (Å²)`，对数 |
+| 阿伦尼乌斯 | `1000/T (K⁻¹)`，顶部加 `T (K)` | `D (cm² s⁻¹)` 或 `σ (S cm⁻¹)`，对数轴直接标数值 |
+| 力 / 能量精度图 | `DFT force (eV/Å)` | `<模型名> force (eV/Å)`，两轴范围相同 |
+| RDF | `r (Å)` | `g(r)` |
+| 态密度 | `E − E_VBM (eV)`，金属 `E − E_F` | `DOS (states/eV/f.u.)`；界面大模型 `DOS (states/eV)` |
+| 能垒 | `Migration distance (Å)` | `Relative energy (eV)` |
+| 电压 | `x in Li_xMO₂`，0 到 1 | `Voltage (V vs Li/Li⁺)` |
 
 ## 态密度（DOS / PDOS）
 
-- **读数据和画图直接用 `pubstyle.py` 里的函数**，不要自己写（0.7.0 起）：
-  ```python
-  d = ps.read_dos(HERE / "data", formula_units=4)   # 读 data/ 里的 DOSCAR、POSCAR（或 CONTCAR）、EIGENVAL
+三种来源读成同一种对象，画法相同：
 
-  def draw():
-      reg = ps.ColorRegistry()
-      fig, ax = ps.new_figure()
-      ps.plot_dos(ax, d, reg)                # 默认按元素；只画总态密度用 kind="total"
-      ps.place_legend(ax)                    # 按轨道：kind={"S": ["p"], "P": ["s", "p"]}
-      return fig
+```python
+d = ps.read_dos(HERE / "data", formula_units=4)                       # VASP：DOSCAR、POSCAR、EIGENVAL
+d = pl.read_cp2k_pdos(HERE / "data", formula_units=4, fwhm=0.2)       # CP2K：所有 .pdos 文件
+d = pl.read_multiwfn_dos(HERE / "data" / "DOS_curve.txt", ["Ni 3d", "S 3p"], zero=-4.21)   # Multiwfn
 
-  ps.save_modes(draw, HERE.name, HERE)       # 写进 output/（normal、soft 各一份 PNG + PDF）
-  open(HERE / "README.md", "a").write(ps.dos_summary(d))   # 只在第一次画时追加，别重复追加
-  ```
-  把 `DOSCAR`、`POSCAR`、`EIGENVAL` 复制进图文件夹的 `data/`。缺 `EIGENVAL` 时 `read_dos` 会报错（没有它分不出绝缘体和金属，也没有带隙）；确知是金属时才用 `assume_metal=True`。`formula_units`（晶胞里有几个化学式单元）**必须自己给**，函数不猜；写进 README。零点：绝缘体取 EIGENVAL 里所有 k 点的价带顶，金属取 DOSCAR 里的费米能级。带隙取自 EIGENVAL，不取态密度边缘。占据带数取自 EIGENVAL 的占据数列，不是 NELECT/2（自旋轨道耦合时每条带只放一个电子，NELECT/2 会少算一半）；电子数为奇数而 ISPIN=1 时程序报错，不会当成绝缘体。元素/轨道曲线是投影到各原子周围球内的结果，加起来不等于总态密度，README 里写明。
-- 按元素或按轨道画需要计算时设 `LORBIT = 11`（或 10）；DOSCAR 里没有分波态密度时只能画总的，`plot_dos` 会报错并提示。自旋极化（ISPIN=2）的态密度暂不支持，`read_dos` 会直接报错。
-- 默认能量范围由 `ps.dos_energy_range` 按下面的规则算，`plot_dos(..., xlim=(lo, hi))` 可以覆盖，覆盖时在 README 里写理由。
-- **能量零点**：绝缘体放在价带顶（VBM），从本征值里找（例如 vaspkit 输出的带边信息，或 EIGENVAL/vasprun.xml 中占据态的最高本征值），不用 OUTCAR 里的 E-fermi，因为绝缘体的费米能级在带隙里的位置是随意的。横轴写 `r"$E-E_{\rm VBM}$ (eV)"`。只有金属才用费米能级，写 `r"$E-E_{\rm F}$ (eV)"`。
-- **默认按元素投影**，每种元素一条线；讨论成键时才按轨道（如 S 3p、P 3s）。元素颜色用 `reg.color("S")`；按轨道时用 `reg.color("S 3p", "series")` 这类键。
-- **总态密度**用浅灰填充（`color="0.85"`），画在最底层。
-- **纵轴归一化到每个化学式单元**，标题 `"DOS (states/eV/f.u.)"`。不同大小的超胞才能直接比。README 里写清除以了多少个化学式单元。
-- **填色默认用渐变**（XPS 风格）：先 `ps.gradient_fill(ax, e, y, c)`，再 `ax.plot(e, y, color=c)` 把曲线画在上面。备选：半透明填色 `fill_between(alpha=0.3)`；堆叠填色（各元素逐层累加，顶线是总态密度，用来强调哪种元素主导某段能量）。
-- **能量范围**不写死，按规则定：下限放在最靠近价带顶那一组价带的底部再往下一点，上限约为导带底以上 3 eV，两头取整数。README 写一句理由。
-- **带隙**默认用双向箭头标出：`ps.gap_arrow(ax, 0.0, e_cbm, y=箭头高度)`，数值两位小数。
-- **展宽**：只用 VASP 计算时的展宽（ISMEAR/SIGMA），画图时不额外平滑。确实要加，展宽宽度写进 README。
-- **自旋极化**（`read_dos` 现在还不支持 ISPIN=2，见上；以后支持时按这个约定）：自旋向上画正值、向下画负值，同一元素同一颜色，纵轴对称；README 注明"向下为负是画图约定"。
-- 零点画参考虚线：`ax.axvline(0, **ps.REFERENCE_LINE)`。
+def draw():
+    fig, ax = ps.new_figure()
+    ps.plot_dos(ax, d, ps.ColorRegistry())        # 按元素；只画总的 kind="total"；按轨道 kind={"Ni": ["d"], "O": ["p"]}
+    ps.place_legend(ax)
+    return fig
+```
+
+`print(ps.dos_summary(d))` 给出零点、带隙、展宽，抄进说明。
+
+- **自旋极化**：自动识别。自旋向上画正值、向下画负值，同一元素同一颜色，纵轴对称；带隙取两种自旋里最高的占据态到最低的空态。图注写明向下为负是画图约定。
+- **零点**：绝缘体放在价带顶（最高占据能级，不用 E-fermi，它在带隙里的位置是随意的）；金属或有分数占据时放在费米能级。要指定就传 `zero="vbm"`、`"fermi"` 或一个能量（CP2K）。
+- **归一化**：`formula_units` 必须给，函数不猜。界面、表面模型没有意义明确的化学式单元，用 `formula_units="cell"`，纵轴变成 states/eV。
+- **能量范围**：默认从最靠近价带顶的那组价带底部到导带底以上 3 eV；`xlim=(lo, hi)` 可以改。总态密度浅灰填充；带隙自动标双向箭头。
+
+**VASP**：要 `LORBIT = 11`（或 10）。元素曲线是原子球内的投影，加起来不等于总态密度。画图不另加平滑。缺 `EIGENVAL` 会报错；确知是金属才用 `assume_metal=True`。
+
+**CP2K**：把这一次计算的所有 `*.pdos` 复制进 `data/`。
+- 认得三种格式：2026.1 及以前的、2026.2 起多了 `Total` 列的、`&CURVE` 输出的 `*_curve-*.pdos`。2026.2 的 k 点计算**只输出 `_curve` 文件**，要在输入里写 `&PDOS` 的 `&CURVE`。
+- 分立能级必须展宽才能画，`fwhm`（半高宽，默认 0.2 eV）写进说明和图注。`_curve` 文件保留 CP2K 自己的展宽。
+- 自旋文件要 ALPHA 和 BETA 成对。投影加起来正好是总态密度。
+- 想看空态要在算的时候给够 `ADDED_MOS` 或 `NLUMO`；画的范围超过算出的最高能级会报错，不会画出假的空白。
+- 反铁磁或界面模型里同一元素分了几个 kind（Ni1、Ni2），用 `by="kind"` 分开画。
+
+**Multiwfn**：主功能 10，画出图后选 `Export curve data to plain text file`，得到 `DOS_curve.txt`。
+- 片段名按在 Multiwfn 里定义的顺序给。开壳层体系在菜单里切换自旋各导出一次，第二份用 `beta=` 传。
+- `zero`：在 Multiwfn 里已经把 HOMO 移到 0 就不用给；没移就给 HOMO 的能量。`unit` 按它屏幕上写的第一列单位。
+- 展宽和投影方法（Mulliken、SCPA、Hirshfeld）写进说明。
+
+**OPDOS**（两个片段之间的成键）：定义了片段 1 和 2 再导出，文件会多一列。`pl.plot_opdos(ax, d)`：正值成键（红），负值反键（蓝）。单独画一张，不和态密度叠在一起。
 
 ## 能带
 
 - 画布 `tall`（6 cm × 8 cm）。配态密度时，右边另画一张 `strip`（3 cm × 8 cm）的态密度窄条，**两张纵轴范围完全一致**，窄条不显示纵轴数字（`ax.tick_params(labelleft=False)`），横轴是态密度。之后在图像编辑软件里左右拼接。
 - 零点同态密度（价带顶），纵轴 `r"$E-E_{\rm VBM}$ (eV)"`，零点画水平参考虚线。
-- **读数据和画图直接用 `pubstyle.py` 里的函数**，不要自己写（0.6.0 起）：
+- **读数据和画图直接用 `pubstyle.py` 里的函数**，不要自己写：
   ```python
   b = ps.read_bands(HERE / "data")       # 读 data/ 里的 EIGENVAL、POSCAR（或 CONTCAR）、KPATH.in
 
@@ -47,21 +70,21 @@
       return fig
 
   ps.save_modes(draw, HERE.name, HERE)
-  open(HERE / "README.md", "a").write(ps.bands_summary(b))   # 数据来源、零点、带隙写进 README（只追加一次）
+  # print(ps.bands_summary(b)) 给出零点、带隙，抄进说明
   ```
   把计算目录里的 `EIGENVAL`、`POSCAR`、`KPATH.in`（金属还要 `OUTCAR`）复制进图文件夹的 `data/` 即可。只读普通文本文件，有没有启用 HDF5 都一样，不需要 py4vasp。
 - **两种 k 点写法都支持**：普通 PBE 能带（整条路径都有权重）；HSE06 的"SCF 网格 + 零权重路径点"（vaspkit 251）——有零权重点时只画零权重点，网格点不画，但价带顶按所有点（含网格）找。KPOINTS + KPOINTS_OPT 的写法（输出在 vasprun.xml 里）暂不支持。
-- 路径中间的断开（如 U|K）自动识别，k 距离按真实倒格矢计算。读数据后先检查 `b.off_path`：为 True 说明带边在 SCF 网格上而不在画出的路径上，README 要写明。
-- 自旋极化（ISPIN=2）的能带暂不支持，`read_bands` 会直接报错；真遇到再加（计划：向上实线、向下虚线）。
+- 路径中间的断开（如 U|K）自动识别，k 距离按真实倒格矢计算。读数据后先检查 `b.off_path`：为 True 说明带边在 SCF 网格上而不在画出的路径上，说明 要写明。
+- 自旋极化（ISPIN=2）自动识别：自旋向上藏青实线，向下红色虚线，图注写明。带隙取两种自旋里的带边。
 - **检查数据本身**：硅这类简并点（Γ 处价带顶三重简并）若三条带差 0.02 eV 以上，说明计算没收敛（EDIFF 太松或迭代太少），先告诉用户重算，不要照画。
-- 高对称路径用 vaspkit 的 303 功能生成（按晶体对称性自动给路径），路径和 KPATH 文件来源写进 README。
+- 高对称路径用 vaspkit 的 303 功能生成（按晶体对称性自动给路径），路径和 KPATH 文件来源写进说明。
 - 高对称点处画灰色细竖线；横轴刻度标签用正确符号：`r"$\rm\Gamma$"`，不能写成 G；路径断开处标成 `"X|U"`。横轴不画次刻度，不写横轴标题。
 - 普通能带全部用一种深色（`"0.15"`），线宽 1.0 磅（`ps.DATA_LW`）。价带顶和导带底各画一个小实心圆点（价带顶 `ps.CATEGORICAL[1]`、导带底 `ps.CATEGORICAL[0]`，`clip_on=False`；`ps.plot_bands` 已经这样画），之间用 `ps.gap_arrow(ax, 0.0, e_cbm, y=k位置, vertical=True, text_fmt="{:.2f} eV\n(direct)")` 标带隙，数值和 direct 分两行，免得文字横跨高对称点竖线（间接带隙写 indirect）。
-- 带隙和直接/间接取自 EIGENVAL 里**所有** k 点（杂化泛函的 SCF 网格也算），不是只看画出来的路径：直接带隙 = 同一个 k 点同时有价带顶和导带底（简并、对称等价的点按能量相同处理，不按横轴位置比）。带边不在画出的路径上时，图上不画带隙标记和数值，README 里写全局带隙和路径上的带隙（`bands.gap`、`bands.gap_path`）。
-- 金属的零点是 OUTCAR 里**最后一个** `E-fermi`；应取产生电荷密度的自洽（SCF）计算的 OUTCAR，非自洽能带计算的 E-fermi 可能有偏移，README 里写明用的是哪一个。
+- 带隙和直接/间接取自 EIGENVAL 里**所有** k 点（杂化泛函的 SCF 网格也算），不是只看画出来的路径：直接带隙 = 同一个 k 点同时有价带顶和导带底（简并、对称等价的点按能量相同处理，不按横轴位置比）。带边不在画出的路径上时，图上不画带隙标记和数值，说明里写全局带隙和路径上的带隙（`bands.gap`、`bands.gap_path`）。
+- 金属的零点是 OUTCAR 里**最后一个** `E-fermi`；应取产生电荷密度的自洽（SCF）计算的 OUTCAR，非自洽能带计算的 E-fermi 可能有偏移，说明里写明用的是哪一个。
 - 能量范围规则同态密度，能带图和窄条用同一个范围。
 - 按元素着色的能带只在讨论成键时画。
-- 计算方法（PBE 还是 HSE06，HSE06 能带用的是哪种做法）写进 README，图上不写。
+- 计算方法（PBE 还是 HSE06，HSE06 能带用的是哪种做法）写进说明，图上不写。
 
 ## 迁移能垒（NEB）
 
@@ -69,9 +92,9 @@
 - **横轴默认用迁移距离**：`"Migration distance (Å)"`，取 neb.dat 里累计的距离列。备选"Reaction coordinate"（0 到 1，不同路径间无法比较长短）。Å 直接写在文字里即可，它不是上下标。
 - 纵轴 `"Relative energy (eV)"`，起点结构能量设为 0。
 - 每个中间结构画一个空心圆；连线用 `spline.dat` 的样条插值，不自己拟合。
-- **能垒取中间结构里的最高能量**，不取插值曲线的最高点，标在最高点上方，两位小数，README 写明。
+- **能垒取中间结构里的最高能量**，不取插值曲线的最高点，标在最高点上方，两位小数，写进说明。
 - 起点和终点能量不同（不对称路径）时，正向、逆向两个能垒都标出。
-- **爬坡图像**：读这次计算的 INCAR，`ps.incar_true(path_to_INCAR_copy, "LCLIMB")`。为真时把最高的那个点画成实心圆；为假时全部空心，并在 README 写"未使用爬坡图像，能垒可能偏低"。（INCAR 同样要复制进图文件夹。）INCAR 里没写 `LCLIMB` 时，`incar_true` 会报错而不是猜：它的默认值随 VASP/VTST 版本而异，请在 INCAR 副本里明确写出；确实要假定时用 `default=True/False`，并把这个假定写进 README。同一行用分号写的多个标签（`ICHAIN = 0 ; LCLIMB = .TRUE.`）能正确识别。
+- **爬坡图像**：读这次计算的 INCAR，`ps.incar_true(path_to_INCAR_copy, "LCLIMB")`。为真时把最高的那个点画成实心圆；为假时全部空心，并在 说明里写"未使用爬坡图像，能垒可能偏低"。（INCAR 同样要复制进图文件夹。）INCAR 里没写 `LCLIMB` 时，`incar_true` 会报错而不是猜：它的默认值随 VASP/VTST 版本而异，请在 INCAR 副本里明确写出；确实要假定时用 `default=True/False`，并把这个假定写进说明。同一行用分号写的多个标签（`ICHAIN = 0 ; LCLIMB = .TRUE.`）能正确识别。
 - 纵轴用 `ps.nice_limits(ax, emax, headroom=0.25, pad_low=0.25)`：上面给数值标注留空，下面不让圆点压在图框上。
 - 几条路径比较：放在同一张图，横轴统一用迁移距离，颜色 `reg.color("path A", "structure")` 这类。
 
@@ -80,23 +103,81 @@
 - 横轴 `r"$r$ (Å)"`，**最远只画到晶胞最短边长的一半**，再往外受周期性边界影响失真。
 - 纵轴 `r"$g(r)$"`，从 0 开始，远处应趋于 1；明显不趋于 1 时先查数据，不要直接画。
 - 默认原子对 Li–S、Li–Cl、Li–Li（按体系实际情况），图例用短横线"–"连接元素，颜色 `reg.color("Li-S", "pair")`。
-- README 写清：轨迹来源、丢掉的平衡段时长、用于平均的帧数、分格宽度。
+- 说明里写清：轨迹来源、丢掉的平衡段时长、用于平均的帧数、分格宽度。
 - 配位数曲线 *n*(*r*) 不和 *g*(*r*) 共用一张图（那需要第二根纵轴），单独画。
 - 不同温度对比时用 `ps.ordered_colors`。
 
 ## 均方位移（MSD）
 
-- 横轴 `"Time (ps)"`，纵轴 `r"MSD (${\rm \AA}^{\rm 2}$)"`。默认画 Li；可加骨架元素（P、S、Cl 等）说明它们不动。
-- 拟合扩散系数的时间区间用浅灰阴影标出（`ax.axvspan(t0, t1, color="0.9", zorder=0)`），扩散系数写在图中，例如 `r"$D$ = 1.2 × 10$^{\rm -6}$ cm$^{\rm 2}$ s$^{\rm -1}$"`。开头的非扩散段和末尾统计不足的一段不参与拟合，区间写进 README。
-- 三维扩散 D = 斜率 / 6，README 写明公式和单位换算。
-- 多个温度：`ps.ordered_colors(n)`，温度越高越深，图例从上到下按曲线从上到下排列（通常高温在上）。
+```python
+D = pl.msd(ax, lag, {"800 K": msd_800, "600 K": msd_600}, colors, fit=(50, 400))   # 返回各温度的 D (cm²/s)
+```
+
+- **横轴是 lag time（时间间隔 τ），不是模拟时间**：MSD 对所有时间起点取了平均，横轴是"隔了多久"。kinisi、MDAnalysis 这类工具给出的都是这种。只从第一帧算的位移才写 `Time (ps)`，那种曲线噪声大，不用来拟合扩散系数。
+- 默认双对数，并画一条斜率为 1 的灰虚线：曲线和它平行的那一段才是扩散区，平台是离子在笼子里振动。`log=False` 画线性轴。
+- 拟合区间（浅灰）取在扩散区里：前面避开振动平台，后面避开最长 lag 的一半以后，那里独立样本太少。区间写进说明。
+- *D* = 斜率 / 6（三维；层状材料的二维扩散传 `dim=2`）。这是示踪扩散系数。
+- 默认画 Li；可另画骨架元素（P、S）说明它们不动。温度越高颜色越深，用 `ps.ordered_colors`。
 
 ## 阿伦尼乌斯图
 
-- 横轴 `r"1000/$T$ (K$^{\rm {-}1}$)"`，纵轴 `r"log$_{\rm 10}$($D$/cm$^{\rm 2}$ s$^{\rm {-}1}$)"` 或电导率对应写法。负指数写成 `{-}1`，否则负号两边会多出空格。
-- 用 `ps.new_figure(top_axis=True)` 预留顶部空间，再加温度轴（`ax.secondary_xaxis("top", functions=...)`），这是"刻度只在左下"规则的例外之一（另一个是双纵轴柱状图的右轴）；顶轴不画次刻度。
-- 数据点空心圆，线性拟合用虚线；活化能和拟合误差标在图中（用 `ps.place_text`），例如 `r"$E_{\rm a}$ = 0.25 ± 0.02 eV"`。几个体系的活化能也可以写进图例，如 `"Crystal (0.29 eV)"`。
-- 外推到室温的点用不同标记和虚线画出，README 注明是外推值，不是直接算的。
+```python
+fig, ax = ps.new_figure(top_axis=True)
+Ea, err, D300 = pl.arrhenius(ax, T, D, err=sd, label="Crystal", extrapolate=300)
+ps.place_text(ax, rf"$E_{{\rm a}}$ = {Ea:.2f} ± {err:.2f} eV")
+```
+
+- 纵轴是对数轴，直接标 *D* (cm² s⁻¹) 或 *σ* (S cm⁻¹) 的数值，不写 log₁₀(*D*)。横轴 1000/*T*，顶部自动加温度轴。
+- 电导率用 `quantity="sigma"`：按 ln(*σT*) 拟合，和 *D* 得到同一个活化能；直接拟合 ln *σ* 会差几十 meV。
+- `extrapolate=300` 把拟合线延长到室温，画实心菱形。图注必须写明是外推值；中间有相变时不能外推。
+- 给了 `err`（几次独立模拟的标准差）就画误差棒并按它加权。少于四个温度不给活化能误差。
+- 第二种材料在同一个 `ax` 上再调用一次。
+
+## MLIP 精度图（parity）
+
+```python
+ref, pred, el = pl.read_parity(HERE / "data" / "test.xyz", ref_key="dft_forces", pred_key="mlip_forces")
+fig, ax = ps.new_figure("square", colorbar=True)
+pl.parity(fig, ax, ref, pred, model="DPA-4")               # 按点的密度上色
+# 按元素上色：ps.new_figure("square")，pl.parity(..., species=el, reg=ps.ColorRegistry())
+```
+
+- 自动标 MAE 和 RMSE（meV）。**只用测试集**，说明里写明测试集怎么来的、多少帧，不要把训练集混进去。
+- 参考值和预测值分在两个文件时，`read_parity(dft.xyz, mlip.xyz)`，帧和原子顺序必须一致。
+- 能量用 `quantity="energy"`：先按参考能量拟合出每种元素的能量，从两边同时减掉。误差不变，但图上看到的是构型之间的差别，而不是化学式的差别。
+- 两轴范围相同，且不许小于数据范围：截掉坐标轴会把离群点藏起来，函数会报错。
+- 点多时按密度上色（色标是每格的点数）；想说明哪种元素误差大才按元素上色，返回值里有每种元素的误差。
+- 比较几个模型的误差用分组柱状图，不要把几个模型叠在一张精度图上。
+
+## 收敛测试
+
+```python
+x_ok = pl.convergence(ax, cutoff, dE, 1.0, "CUTOFF (Ry)", r"$|\Delta E|$ (meV/atom)")
+```
+
+- `change` 是相对最密那个设置的差；纵轴是绝对值、对数。浅灰区是容差以内。
+- 实心点是收敛值：**从它往后全部在容差内**才算，中间碰巧掉进去一次的不算。返回这个值。
+- 能量、力、应力单位不同，各画一张，用组图拼在一起。
+
+## 脱锂电压
+
+```python
+seg, unstable = pl.voltage_profile(x, E_per_fu, mu_Li)     # mu_Li：锂金属每个原子的能量，同一套方法
+pl.plot_voltage(ax, seg, label=r"Li$_x$CoO$_{\rm 2}$")
+```
+
+- 只有落在凸包上的组分参与，不稳定的在 `unstable` 里给出高出凸包多少 eV，写进说明。
+- 这是 0 K 的平均电压，不含熵，图注写明。实验曲线用 `experiment=(x, V)` 叠上去，灰虚线。
+- `values=True` 在每个台阶上标数值，只画一种材料时用。
+
+## 状态方程（EOS）
+
+```python
+fits = pl.plot_eos(ax, {"CP2K": (V, E), "VASP": (V2, E2)}, colors, atoms=4)
+```
+
+- 三阶 Birch–Murnaghan 拟合，返回每原子的 *V*₀、*B*₀ (GPa)、*B*₀′。各条曲线相对自己的最低点，不比较绝对能量。
+- 至少五个体积（建议七个，±6%），最低点要在范围内，否则报错。
 
 ## 二维色图
 
@@ -109,37 +190,37 @@
   3. 平滑之后再换算成密度：除以帧数、每格面积、层厚，单位 nm$^{-3}$。
   4. `ax.imshow(rho.T, origin="lower", extent=..., interpolation="bilinear")`。没平滑的原始计数不许用 bilinear 插值去"抹平"。
   5. 噪点还是多，就多用一些帧（加长轨迹或减小取样间隔），不要加大 σ。
-  6. README 写清：层的位置和厚度、分格宽度、σ、用了多少帧、色标上限是否截断。
+  6. 说明里写清：层的位置和厚度、分格宽度、σ、用了多少帧、色标上限是否截断。
 - 横纵轴都是 Å 时 `ax.set_aspect("equal")`，不许拉扁。这时画布可能留白，属正常。
 - 用 `ps.new_figure(colorbar=True)` 建图，`ps.add_colorbar(fig, ax, im, label)` 加色标条（右侧，标题写物理量和单位）。对比的几张图色标范围完全一致。
 - 切片平面上的原子用小圆点标出（颜色取自登记文件，黑色细描边）。
-- README 写清：切片平面由哪几个原子或哪个晶面确定、插值方式、色标范围及是否截断。
+- 说明里写清：切片平面由哪几个原子或哪个晶面确定、插值方式、色标范围及是否截断。
 - **Multiwfn 平面图（ELF、电子密度的切片）**：在 Multiwfn 主功能 4 里选函数、点数和由三个原子定义的平面，关掉图窗后在结果菜单里选 `Export the current plane data to plane.txt`（编号以屏幕为准），把文件复制进 `data/`。导出时屏幕会写 `length unit is in Angstrom`，文件有 6 列：前三列笛卡尔坐标 X Y Z，第 4、5 列是图上的 x、y，最后一列是数值。用 `m = ps.read_plane("data/plane.txt")` 读入：默认坐标是 Å（屏幕写的是 Bohr 就传 `unit="bohr"`），图的横纵轴 `m.u`、`m.v` 与 Multiwfn 的图一致，数值原样返回。
   - 起图用 `init_figure.py <项目> <名字> --plane`：生成的 `plot.py` 读 `data/plane.txt` 和 `data/atoms.txt`（每行 `序号 元素 x y z`，Å，序号与 molden 一致），离平面不超过 `H_MAX`（默认 0.4 Å）的原子自动画点加标签，换一个平面只需换这两个文件。
   - 同一篇文章里几张平面图要放进同一版面时，`WINDOW = (6.5, 6.5)`（Å，各图取同一个值）：每张图都只显示这么大的窗口，所以画布一样大、每厘米对应的 Å 数也一样，图上的原子和字号在 Inkscape 里不会一张大一张小。导出的平面必须不小于 `WINDOW`，否则脚本会报错，不会留白边；不要用把坐标轴硬撑到 0–8 的办法，那会在数据外留白。
-  - 清晰度：PDF/SVG 里 `interpolation="bilinear"` 的图只保留约 100 ppi，放大会糊，和 plane.txt 的格点密度无关（200×200 和 4000×4000 一样）。模板先把格点重采样到 `IMAGE_PX`（默认 1500）像素再用 `interpolation="none"`，矢量文件里就是 1500 像素。ELF 很光滑，格点 0.03 Å 左右（200×200）已经够，不必导出上 GB 的文件。
+  - 清晰度：模板先把格点重采样到 `IMAGE_PX`（默认 1500）像素再用 `interpolation="none"`，矢量文件里就是 1500 像素。ELF 很光滑，格点 0.03 Å 左右（200×200）已经够，不必导出上 GB 的文件。
   - 坐标轴：`u`、`v` 是平面内以 Å 计的位置，原点默认在 Multiwfn 的格点角，数字本身没有物理含义。把 `ORIGIN_ATOM` 设成关键原子（如 `"O337"`），轴上的数就变成离它多远，可以直接读出 Li–O 的距离；几张图（几处接触）用同一种原点约定。
   - ELF 的范围固定为 0 到 1，色标用 Turbo：`im = ax.imshow(m.Z, origin="lower", extent=m.extent, cmap="turbo", vmin=0, vmax=1, interpolation="bilinear")`，色标标题写 `"ELF"`，同一组图（几处接触）色标必须同为 0–1。ELF 是解析光滑的场，可以用 bilinear；上面"不许"针对的是没平滑的原始计数。
   - 为什么这里不用白到深色的 `sequential_cmap()`：ELF 的 0.5（均匀电子气）是有物理意义的分界，文献也习惯用蓝到红的彩虹色读它；白底渐变会把 0.2–0.8 之间的区域糊成一片同色。Turbo 色相顺序是紫蓝、青绿、黄、橙红，近似 Multiwfn 默认的彩虹色（不是同一张色表），也是 VMD 的 Turbo 色标（`pubparts.colorbar` 的默认），和之后画的三维图配得上。`soft` 模式不改它，两种模式的色标一样。
-  - Turbo 对红绿色盲不友好：README 写明色标，图里重要的结论靠位置和原子标注说明，不要只靠颜色。
+  - Turbo 对红绿色盲不友好：说明里写明色标，图里重要的结论靠位置和原子标注说明，不要只靠颜色。
   - 文件带三维坐标（6 列或 4 列）时，`u, v, h = m.project(xyz)` 把同一结构的原子坐标（Å）投到切片上，`h` 是离平面的距离。只标 `h` 小于约 0.5 Å 的原子（颜色取自登记文件）；离得更远的原子，价层被平面截到也会出现色块，但那不是平面上的原子，不画点。
-  - 文件只有两列坐标（`x y 数值`）时 `m.project` 会报错，原子位置从 Multiwfn 带原子标注的图上读，写进 README。
-  - 用赝势（如 CP2K 的 GTH）时，Li 的 1s² 作为价电子被显式保留，会出现 ELF≈1 的圆盘；O、S、Cl、P 的内层被赝势替掉，原子核处是低值小点，周围一圈是价层。README 注明，免得把 Li 圆盘当成键。
+  - 文件只有两列坐标（`x y 数值`）时 `m.project` 会报错，原子位置从 Multiwfn 带原子标注的图上读，写进说明。
+  - 用赝势（如 CP2K 的 GTH）时，Li 的 1s² 作为价电子被显式保留，会出现 ELF≈1 的圆盘；O、S、Cl、P 的内层被赝势替掉，原子核处是低值小点，周围一圈是价层。说明里注明，免得把 Li 圆盘当成键。
 - 三维等值面属于结构图，见 `structures.md`。
 
 ## 沿某个方向的分布（界面剖面）
 
 - 横轴是到界面的距离，例如 `r"$\zeta$ (Å)"`，界面处 `ax.axvline(0, **ps.REFERENCE_LINE)`；需要基准值（如比值 1）时同样画参考虚线。
 - 一侧区域用浅灰背景 `ax.axvspan(x0, 0, color="0.93", zorder=0)`，区域名用 `ps.place_text(ax, "Crystal", x_range=(x0, 0))`，它会自己找空地，不压曲线（曲线挤在下面时加 `prefer="top"`）。
-- 不确定度用同色浅色带 `fill_between(alpha=0.15)`，README 写明带宽代表什么（标准差、几次独立模拟）。
+- 不确定度用同色浅色带 `fill_between(alpha=0.15)`，说明里写明带宽代表什么（标准差、几次独立模拟）。
 - 两个因素交叉（界面 × 方法）时用 `ps.factor_legend`，见 SKILL.md。
 
 ## 柱状图
 
 - 纵轴**必须从 0 开始**。从中间开始会把小差别放大成大差别。
-- 柱子之间留空隙，柱子用登记文件的颜色（`group="structure"`），可加 1.0 磅深色描边（`ps.FRAME_LW`）。
+- 柱子之间留空隙，柱子用登记文件的颜色（`group="structure"`），可加 1.0 磅深色描边（`ps.DATA_LW`）。
 - 柱顶标数值时位数统一。
-- 误差棒带短横帽，线宽 1.0 磅，README 写明误差棒代表标准差还是标准误差。
+- 误差棒带短横帽，线宽 1.0 磅，说明里写明误差棒代表标准差还是标准误差。
 - 柱子的填充（`ps.stacked_bars`、`ps.paired_bars` 的 `fill`）：`"solid"` 实心加深色描边（默认，最清楚）；`"pale"` 浅色填充、用本色描边，即文献里常见的低饱和风格；`"gradient"` 从柱端的颜色渐变到底部的浅色，同样本色描边。配 soft 色调模式最安静。用户选定后同一篇文章统一。
 
 ## 双纵轴柱状图（每个构型两种量）
@@ -199,13 +280,13 @@ ax.set_ylabel(r"$E_{\rm ads}$ (eV)")
 ```
 
 - 各段必须同号。有正有负的几部分不能叠成一根柱子（会报错），改成并排画。全为负（吸附能）时画在向下的轴上，底边 0，柱子向上长。
-- 柱顶只写总量（`decimals` 位小数）。各段的数值不写在柱子里面（小段放不下，字压在色块上检查也会报 FAIL），写进 README 和图注，例如“色散约占 10%”。
+- 柱顶只写总量（`decimals` 位小数）。各段的数值不写在柱子里面（小段放不下，字压在色块上检查也会报 FAIL），写进 说明 和图注，例如“色散约占 10%”。
 - 图例从上到下和柱子里各段从上到下的顺序一致（`stacked_bars` 自动排好）。
 - 只有两三个类别时柱子默认宽 0.35，不要加宽；横轴范围固定在每个类别两边各留 0.6。
 
-## 拼图用的矢量部件（`pubparts.py`）
+## 矢量部件（`pubparts.py`）
 
-用途：VMD、VESTA、OVITO 的位图是图的主体，周围的色标条、图例、比例尺等在这里画成矢量，再拖进 PS/AI 里拼。每个部件就是一张普通的图：新建一个图文件夹（如 `005_Turbo_colorbar_ESP`），`plot.py` 里 `import pubparts as pp`，`draw()` 返回部件，照常 `ps.save_modes(...)`。尺寸单位是 cm，存成多大放进 PS 就是多大。拼图时用 PDF 或 SVG，文字可编辑，背景透明。
+用途：VMD、VESTA、OVITO 的位图是图的主体，周围的色标条、图例、比例尺等在这里画成矢量，再拖进 PS/AI 里拼。每个部件就是一张普通的图：新建一个图文件夹（如 `ESP_colorbar`），`plot.py` 里 `import pubparts as pp`，`draw()` 返回部件，照常 `ps.save_modes(...)`。尺寸单位是 cm，存成多大放进 PS 就是多大。拼图时用 PDF 或 SVG，文字可编辑，背景透明。
 
 ```python
 import pubparts as pp
@@ -262,3 +343,7 @@ def draw():
 - 部件的检查：字体、字号、粗体、线宽（含方框、箭头的轮廓）和画布边缘照常检查；自由排版里文字压在线上是故意的，所以不查重叠。
 - 所有线 1.0 磅、文字 6 pt（色标条标题 7 pt）、深灰 `0.15`，和其他图一致。
 - 全部部件的示例：`examples/demo_parts.py`。
+
+## 轴标题的出处
+
+直接看过原图：MSD 横轴 "Time lag τ" [Chen 2025, Nat. Commun.](https://doi.org/10.1038/s41467-025-56322-x)、"τ" [Gao 2025, Nat. Commun.](https://doi.org/10.1038/s41467-025-65496-3)、"Δτ" [Musaelian 2023, Nat. Commun.](https://doi.org/10.1038/s41467-023-36329-y)，都是双对数；kinisi 的方法论文称它为 time interval（[McCluskey 2025, JCTC](https://doi.org/10.1021/acs.jctc.4c01249)）。*D* 对数轴对 1000/*T*：Gao 2025、[Nam 2025, Nat. Mach. Intell.](https://doi.org/10.1038/s42256-025-01125-4)。电压台阶和自旋态密度：[Chakraborty 2018, npj Comput. Mater.](https://doi.org/10.1038/s41524-018-0117-4)。以上看的都是各篇 arXiv 版本里的图。能垒图的横轴没有逐篇核对，沿用原来的约定。
