@@ -1,21 +1,21 @@
 # 流程图和示意图（`--diagram`）
 
-计算流程、机器学习的训练/主动学习循环、网络结构、算法流程图这类"框 + 箭头"的图。用 Typst 的 fletcher 包画，样式文件 `figures/_style/stormy.typ` 把它和其他图统一起来：Arial 全加粗，框里 7 磅、注释 6 磅、上下标 5 磅，所有线 1 磅，Lancet 六色，normal 和 soft 两份。
+计算流程、机器学习的训练/主动学习循环、网络结构、算法流程图这类"框 + 箭头"的图。用 Typst 的 fletcher 包画，样式文件 `_src/_style/stormy.typ` 把它和其他图统一起来：Arial 全加粗，框里 7 磅、注释 6 磅、上下标 5 磅，所有线 1 磅，Lancet 六色，normal 和 soft 两份。
 
 不归这里管的：晶体、分子结构图（`references/structures.md`）；数据曲线（`figure-types.md`）；拼图用的色标条、图例（`pubparts.py`）。
 
 ## 开一张图
 
 ```bash
-python <skill>/scripts/init_figure.py <项目根目录> MLIP_active_learning_loop --diagram
+python <skill>/scripts/init_figure.py <项目根目录> MLIP_workflow --diagram
 ```
 
-得到 `figures/NNN_MLIP_active_learning_loop/`，顶层是 `README.md`、`plot.py`、`diagram.typ`、`archive/`，第一次运行后多一个 `output/`。示意图没有数据，所以没有 `data/`，图本身就是 `diagram.typ`。
+得到 `figures/_src/NN_MLIP_workflow/`，里面是 `plot.py` 和 `diagram.typ`（图本身，没有 `data/`）。
 
 1. 在 `diagram.typ` 里画（下面的函数）。
 2. `plot.py` 里设宽度 `WIDTH`：`"single"`（8.3 cm，单栏）、`"onehalf"`（12 cm）、`"double"`（17.4 cm，双栏）。这是按原大印刷时允许的最大宽度，超了检查报 FAIL，不靠缩小来塞进去（缩小会让 7 磅字变小）。
-3. 运行 `python plot.py`。和其他图一样输出到 `output/`，没有 FAIL 的复制进 `figures/_preview/`。
-4. 亲眼看图（见下面"看图时查什么"），报告时给出 `_preview/` 里那张 PNG 的路径。
+3. 运行 `python plot.py`。和其他图一样直接出现在 `figures/` 里；有 FAIL 的留在 `draft/`。
+4. 亲眼看图（见下面"看图时查什么"），报告时给出 `figures/` 里那张 PNG 的路径。
 
 第一次编译会从 packages.typst.org 下载 fletcher（之后在本机缓存里，不再联网）。需要 Python 包 `typst`（`pip install typst`；用 `uv run plot.py` 会自动装）。
 
@@ -62,10 +62,10 @@ Arial 里没有的字符（例如 ∇）会从别的字体借，检查会报 FAI
 
 - 字号：框里 7 磅（= 坐标轴标题），箭头标签、注释、组标题 6 磅（= 刻度数字），上下标 5 磅（Nature 的最小值）。`diagram.typ` 里不许另设字号和字体。
 - 线：框、箭头、虚线底板都是 1 磅，深灰；字一律黑色。箭头头是 stealth 形（细长，和 TikZ 一样）。
-- 不加图标题；(a)(b) 由用户在图像编辑软件里加。
+- 不加图标题；(a)(b) 在组图里自动加（`compose.md`）。
 - normal 和 soft 两份，用户选一种；同一篇论文的图（曲线和示意图）用同一种。
 
-## 自动检查（`output/checks.txt`）
+## 自动检查
 
 量的是编译出来的 PDF，不是看源文件：
 
@@ -76,7 +76,7 @@ Arial 里没有的字符（例如 ∇）会从别的字体借，检查会报 FAI
 
 ## 看图时查什么
 
-- 一眼能看出 README 里那句"想说明什么"吗？阅读顺序是否从左到右或从上到下，回路是否一眼看得出是回路？
+- 一眼能看出"说明"里那句话吗？阅读顺序是否从左到右或从上到下，回路是否一眼看得出是回路？
 - 箭头有没有穿过框、和别的线重叠、箭头头挤在一起？
 - 标签（yes/no）是否紧挨着它说的那根线？
 - 颜色是否表示类别，而不是每个框随便一种颜色？

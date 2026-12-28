@@ -5,22 +5,26 @@
 # ///
 """__FIGURE_NAME__
 
-Scalar field (ELF, density, ...) on a plane exported from Multiwfn; atoms lying on the
-plane are marked automatically. Run in this folder:  uv run plot.py   (or: python plot.py)
-For submission: python plot.py --submit   (adds .svg, 1200-dpi .tif, transparent .png)
-Needs two files in data/:
-  plane.txt  Multiwfn main function 4, then "Export the current plane data to plane.txt"
-  atoms.txt  one atom per line:  index element x y z   (Å, same index as in the molden file)
-Which atoms define the plane, the grid and where the files came from: README.md.
+说明: __WHAT_IT_SHOWS__
+来源: __WAVEFUNCTION_FILE_AND_PLANE_ATOMS__
+处理: Multiwfn 主功能 4 导出的平面，无平滑
+改动:
 """
+# 来源 = 波函数文件路径、定义平面的三个原子（序号+元素）、格点数。
+# data/ 里要两个文件：
+#   plane.txt  Multiwfn 主功能 4，再选 "Export the current plane data to plane.txt"
+#   atoms.txt  每行 "序号 元素 x y z"（Å，序号与 molden 一致）
+# 运行: uv run plot.py（或 python plot.py）；投稿加 --submit
 import sys
 from pathlib import Path
 
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "_style"))   # figures/_style/pubstyle.py (0.9.2 or newer)
+sys.path.insert(0, str(HERE.parent / "_style"))
 import pubstyle as ps  # noqa: E402
+
+ps.require_filled(__file__)
 
 # ---- settings (these are the only lines that ever need editing)
 PLANE_FILE = "plane.txt"
@@ -33,11 +37,8 @@ CMAP = "turbo"
 WINDOW = None          # (width, height) in Å, e.g. (6.5, 6.5): show exactly this window, centred on the
                        # exported plane, so every figure of a paper has the same Å per cm. None = whole plane
 IMAGE_PX = 1500        # pixels along the longer side of the picture kept in PDF/SVG/TIFF (see below)
-MODES = ("normal", "soft")   # once the user has chosen, keep only that one (see README.md)
-# frame and tick marks: width and colour. Presets (pubstyle.AXIS_STYLES): "black_1.0pt" (default),
-# "black_0.75pt", "black_1.5pt", "charcoal_1.0pt", "gray_0.75pt", "navy_1.0pt"; or your own, e.g.
-# AXIS = dict(lw=1.2, color="#333333"). Text stays black. One axis style for every figure of a paper.
-AXIS = "black_1.0pt"
+MODES = ("normal", "soft")   # 用户选定色调后只留一个，如 ("soft",)，文件名就不带后缀
+AXIS = None                  # 图框：None = 0.75 磅黑；其他见 ps.AXIS_STYLES，如 "black_1.0pt"
 
 for name in (PLANE_FILE, ATOMS_FILE):
     if not (HERE / "data" / name).exists():
@@ -85,10 +86,8 @@ print(f"grid {m.Z.shape[1]} x {m.Z.shape[0]}, shown {lim[1] - lim[0]:.2f} x {lim
 def resample(Z, n):
     """Z on an n-pixel grid along its longer side (linear interpolation, aspect kept).
 
-    Why: with interpolation="bilinear" matplotlib resamples the picture to 100 pixels per
-    inch before writing PDF/SVG, so a 200 x 200 or a 4000 x 4000 grid both end up as the
-    same ~170-pixel blur when zoomed. Resampling here and drawing with interpolation="none"
-    keeps all n pixels in the vector files, whatever the density of plane.txt."""
+    Drawn with interpolation="none" afterwards, so PDF and SVG keep all n pixels, whatever
+    the density of plane.txt."""
     nv, nu = Z.shape
     k = n / max(nu, nv)
     xu = np.linspace(0, nu - 1, max(2, round(nu * k)))

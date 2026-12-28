@@ -1,15 +1,21 @@
 """Shared figure style for computational materials-science projects (the `plotting` skill).
 
-One copy of this file lives in each project at figures/_style/pubstyle.py
+One copy of this file lives in each project at figures/_src/_style/pubstyle.py
 (made by init_figure.py). Every figure's plot.py imports it, so changing the
 style here changes every figure of that project on the next redraw.
+
+    figures/
+      01_LPSC_DOS.png  01_LPSC_DOS.pdf        the pictures, all in one place
+      Fig1.png         Fig1.pdf               composites
+      _src/01_LPSC_DOS/plot.py, data/         what each picture is made from
+      _src/_style/                            this file, its helpers, colors.json
 
 Typical plot.py (the template made by init_figure.py has this shape):
 
     import pubstyle as ps
 
     def draw():                                   # called once per colour mode
-        reg = ps.ColorRegistry()                  # figures/_style/colors.json
+        reg = ps.ColorRegistry()                  # figures/_src/_style/colors.json
         fig, ax = ps.new_figure("standard")       # 8 cm x 6 cm
         ax.plot(x, y, color=reg.color("Li"), label="Li")
         ps.nice_limits(ax, y.max())               # axis top: max + 10 %, rounded up
@@ -17,10 +23,9 @@ Typical plot.py (the template made by init_figure.py has this shape):
         ps.place_legend(ax)                       # top right unless it covers data or text
         return fig
 
-    # writes output/003_..._normal.png|.pdf, output/003_..._soft.png|.pdf, output/checks.txt
-    # (`python plot.py --submit` adds .svg, .tif and _transparent.png) and copies the
-    # PNGs of a figure that passed every check into figures/_preview/
-    ps.save_modes(draw, "003_Li6PS5Cl_bulk_DOS", folder=".")
+    # figures/01_LPSC_DOS_normal.png|.pdf and ..._soft.png|.pdf; with one mode in MODES
+    # just 01_LPSC_DOS.png|.pdf. A figure with a FAIL stays in _src/01_LPSC_DOS/draft/.
+    ps.save_modes(draw, HERE.name, HERE, MODES)
 
 Everything here follows the decisions recorded in the skill's SKILL.md.
 """
@@ -90,7 +95,16 @@ for _stream in (sys.stdout, sys.stderr):
 #   0.14.0: pubparts.element_legend() can draw shaded balls sized by covalent radius with
 #          the symbol under each ball (style="ball", radii="covalent", labels="below"),
 #          the legend of atom colours in papers. The default still draws flat dots.
-STYLE_VERSION = "0.14.0"
+#   1.0.0: flat layout. The pictures lie directly in the figure root (figures/), everything
+#          they are made from in figures/_src/ (one folder per figure with plot.py + data/,
+#          and _style/). No output/, archive/, README.md, checks.txt or _preview/ any more: the
+#          notes are the first lines of plot.py, and checks are written to a file only when one
+#          FAILs (_src/<figure>/draft/). One colour mode -> no suffix. init_figure.py --migrate
+#          converts an older project. The default frame is 0.75 pt with shorter ticks (was
+#          1.0 pt); tick length follows the frame width. New: "square" canvas, composites
+#          (pubcompose.py), more figure types (pubplots.py), schematics (pubscene.py), spin-
+#          polarised VASP DOS and bands. PDFs keep images at 600 dpi (was about 100).
+STYLE_VERSION = "1.0.0"
 
 CM = 1 / 2.54
 STYLE_DIR = Path(__file__).resolve().parent
@@ -125,7 +139,8 @@ def _pick_font() -> tuple[str, bool]:
 # ---------------------------------------------------------------- sizes
 
 # width, height in cm
-CANVAS_CM = {"standard": (8.0, 6.0), "tall": (6.0, 8.0), "strip": (3.0, 8.0)}
+CANVAS_CM = {"standard": (8.0, 6.0), "tall": (6.0, 8.0), "strip": (3.0, 8.0),
+             "square": (6.5, 6.2)}            # square frame: parity plots (wider with a colorbar)
 
 # Fixed frame position inside each canvas (left, bottom, right, top margins in
 # cm). Every figure of one canvas type has its frame at exactly the same place,
@@ -134,6 +149,7 @@ MARGINS_CM = {
     "standard": (1.55, 1.25, 0.35, 0.35),
     "tall": (1.55, 1.25, 0.35, 0.35),
     "strip": (0.25, 1.25, 0.25, 0.35),   # y axis shared with the band plot
+    "square": (1.55, 1.25, 0.35, 0.35),
 }
 
 # Font sizes in pt, at the canvas size (8 cm wide = printed size of a single
@@ -144,9 +160,8 @@ TICK_PT = 6       # tick numbers
 LEGEND_PT = 6     # legend text
 ANNOT_PT = 6      # text inside the frame (region names, values, point labels)
 DATA_LW = 1.0     # every line 1.0 pt: Nature allows at most 1 pt, Nat. Commun. at least 1 pt
-FRAME_LW = 1.0    # default frame and tick-mark width; the figure's axis style (AXIS_STYLES) decides
-MAJOR_LEN = 3.2
-MINOR_LEN = 1.8
+FRAME_LW = 0.75   # default frame and tick-mark width; the figure's axis style (AXIS_STYLES) decides
+PANEL_PT = 8      # (a) (b) (c) of a composite
 MARKER_SIZE = 4.5
 
 # ---------------------------------------------------------------- colors
@@ -205,14 +220,18 @@ PREFERRED_BY = {
 }
 PREFERRED = PREFERRED_BY[PALETTE_VERSION]
 
+# Elements only: a cathode | electrolyte | carbon model has nine of them, more than the six
+# colours. None of these is red (a metal is always drawn next to O) or grey (the total DOS).
+ELEMENT_EXTRA = {"Ni": "#D9A420", "Co": "#1F7A6D", "Mn": "#7A4A1E", "C": "#1B1919"}
+
 GROUPS = ("element", "pair", "structure", "series")
 
 
 class ColorRegistry:
     """Project-wide fixed colors, stored in figures/_style/colors.json.
 
-    Colors are kept per group, so each group has the full six colors:
-      element    Li, S, Br ...           (also used by structure figures)
+    Colors are kept per group, so each group has the full six colors (element: ten):
+      element    Li, S, Br, Ni ...       (also used by structure figures)
       pair       Li-S, Li-Cl ...         (RDF and the like)
       structure  pristine, Br-doped, path A ...
       series     anything else (fit vs data, methods)
@@ -313,14 +332,20 @@ class ColorRegistry:
             if key in table:
                 return tone(table[key])
             used = set(table.values())
-            palette = PALETTES[self.palette]
+            palette = list(PALETTES[self.palette])
+            prefer = PREFERRED_BY[self.palette] if group == "element" else {}
+            if group == "element":
+                # an element without a colour of its own takes one that no common element wants
+                prefer = {**prefer, **ELEMENT_EXTRA}
+                palette = sorted([*palette, *ELEMENT_EXTRA.values()],
+                                 key=lambda c: (c in PREFERRED_BY[self.palette].values(), c in ELEMENT_EXTRA.values()))
             free = [c for c in palette if c not in used]
             if not free:
                 raise RuntimeError(
                     f"All {len(palette)} colors of group '{group}' are taken; cannot add "
                     f"'{key}'. Distinguish further series by line style or marker, or split "
                     "the figure. Do not invent a new color.")
-            pick = PREFERRED_BY[self.palette].get(key) if group == "element" else None
+            pick = prefer.get(key)
             chosen = pick if pick in free else free[0]
             table[key] = chosen
             self._write()
@@ -335,23 +360,33 @@ SOFT_CHROMA = 0.60       # soft mode keeps 60 % of each colour's chroma, same li
 SOFT_ALPHA_TOP = 0.38    # gradient fills start this strong at the curve (normal: 0.55)
 
 _STATE = {"font": None, "standin": False, "mode": "normal",
-          "axis": ("black_1.0pt", FRAME_LW, "#000000")}
+          "axis": ("black_0.75pt", FRAME_LW, "#000000"),
+          "host": None,          # composite: the cell new_figure() draws into (pubcompose)
+          "capture": None}       # composite: list that collects panels instead of saving them
 
 # Axis styles: width (pt) and colour of the frame and the tick marks. Text (tick
 # numbers, axis titles) stays black whatever the axis colour. One style for every
 # figure of a paper, like the colour mode. Set it in plot.py: AXIS = "gray_0.75pt",
 # or your own: AXIS = dict(lw=1.2, color="#333333").
 AXIS_STYLES = {
-    "black_1.0pt": (1.0, "#000000"),      # default: Nature at most 1 pt, Nat. Commun. at least 1 pt
-    "black_0.75pt": (0.75, "#000000"),    # thinner classic frame (below Nat. Commun.'s 1 pt)
+    "black_0.75pt": (0.75, "#000000"),    # default
+    "black_1.0pt": (1.0, "#000000"),      # heavier; choose it for Nat. Commun. (lines at least 1 pt)
+    "black_0.5pt": (0.5, "#000000"),      # hairline
     "black_1.5pt": (1.5, "#000000"),      # Origin-like heavy frame for slides and posters (over Nature's 1 pt)
     "charcoal_1.0pt": (1.0, "#333333"),   # a little softer than black, still crisp
     "gray_0.75pt": (0.75, "#595959"),     # light frame, goes with the soft colour mode
     "navy_1.0pt": (1.0, "#1F2D4A"),       # dark navy, goes with the palette's navy
 }
-DEFAULT_AXIS = "black_1.0pt"
+DEFAULT_AXIS = "black_0.75pt"
 AXIS_LW_RANGE = (0.5, 2.0)    # pt
 AXIS_MAX_LIGHTNESS = 55.0     # CIE L*; a lighter frame fades into the white page
+
+
+def tick_lengths(lw: float) -> tuple[float, float]:
+    """(major, minor) tick length in pt for a frame of width lw: 2.5 / 1.4 at 0.75 pt,
+    3.2 / 1.8 at 1.0 pt, so thin frames get short ticks."""
+    major = round(0.4 + 2.8 * lw, 2)
+    return major, round(0.5625 * major, 2)
 
 
 def resolve_axis(axis=None) -> tuple[str, float, str]:
@@ -460,10 +495,11 @@ def apply(mode: str = "normal", axis=None) -> None:
     mode="soft": same hues and lightness at 60 % chroma and lighter gradient fills,
     for a calm look; use it only when the user asks, and keep one mode per paper.
     axis: width and colour of the frame and tick marks, a preset name from
-    AXIS_STYLES or dict(lw=..., color=...); None = DEFAULT_AXIS (1.0 pt black)."""
+    AXIS_STYLES or dict(lw=..., color=...); None = DEFAULT_AXIS (0.75 pt black)."""
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}, got {mode!r}")
     axis_name, axis_lw, axis_color = resolve_axis(axis)
+    major, minor = tick_lengths(axis_lw)
     font, standin = _pick_font()
     _require_real_faces(font)
     _STATE.update(font=font, standin=standin, mode=mode, axis=(axis_name, axis_lw, axis_color))
@@ -485,8 +521,8 @@ def apply(mode: str = "normal", axis=None) -> None:
         "axes.labelcolor": "black",
         "xtick.direction": "out", "ytick.direction": "out",
         "xtick.top": False, "ytick.right": False,
-        "xtick.major.size": MAJOR_LEN, "ytick.major.size": MAJOR_LEN,
-        "xtick.minor.size": MINOR_LEN, "ytick.minor.size": MINOR_LEN,
+        "xtick.major.size": major, "ytick.major.size": major,
+        "xtick.minor.size": minor, "ytick.minor.size": minor,
         "xtick.major.width": axis_lw, "ytick.major.width": axis_lw,
         "xtick.minor.width": axis_lw, "ytick.minor.width": axis_lw,
         "xtick.minor.visible": True, "ytick.minor.visible": True,
@@ -511,18 +547,37 @@ def new_figure(canvas: str = "standard", top_axis: bool = False, colorbar: bool 
                right_axis: bool = False):
     """One panel on a fixed-size canvas with a fixed frame position.
     top_axis / colorbar / right_axis reserve fixed extra room (same for every such
-    figure). right_axis is for ps.paired_bars (a second quantity on a right y axis)."""
+    figure). right_axis is for ps.paired_bars (a second quantity on a right y axis).
+    canvas "square" has a square frame (parity plots). In a composite the panel fills
+    its cell instead of a fixed canvas; margins and font sizes stay the same."""
     if colorbar and right_axis:
         raise ValueError("new_figure: the right side holds either a colorbar or a right axis, not both")
     if _STATE["font"] is None:
         apply()
-    w, h = CANVAS_CM[canvas]
     left, bottom, right, top = MARGINS_CM[canvas]
     top += TOP_AXIS_EXTRA_CM if top_axis else 0.0
     right += COLORBAR_EXTRA_CM if colorbar else 0.0
     right += RIGHT_AXIS_EXTRA_CM if right_axis else 0.0
-    fig = plt.figure(figsize=(w * CM, h * CM))
-    ax = fig.add_axes((left / w, bottom / h, 1 - (left + right) / w, 1 - (bottom + top) / h))
+    host = _STATE["host"]
+    if host:                       # one panel of a composite: margins in cm, the cell's size
+        fig, x0, y0, w, h = host["fig"], host["x"], host["y"], host["w"], host["h"]
+        W, H = host["W"], host["H"]
+        bottom -= 0.25             # tighter rows; every panel alike, so frames still line up
+        if w - left - right < 1.5 or h - bottom - top < 1.5:
+            raise ValueError(f"the cell ({w:.1f} x {h:.1f} cm) is too small for this panel: its frame "
+                             f"would be {w - left - right:.1f} x {h - bottom - top:.1f} cm. Give it more "
+                             "letters in LAYOUT or a taller row")
+    else:
+        w, h = CANVAS_CM[canvas]
+        if canvas == "square" and colorbar:
+            w = 8.0
+            h = w - left - right + bottom + top
+        x0 = y0 = 0.0
+        W, H = w, h
+        fig = plt.figure(figsize=(w * CM, h * CM))
+    ax = fig.add_axes(((x0 + left) / W, (y0 + bottom) / H, (w - left - right) / W, (h - bottom - top) / H))
+    if canvas == "square":
+        ax.set_box_aspect(1)
     ax.xaxis.set_minor_locator(mpl.ticker.AutoMinorLocator(2))
     ax.yaxis.set_minor_locator(mpl.ticker.AutoMinorLocator(2))
     fig._pubstyle_canvas = canvas
@@ -542,7 +597,7 @@ def add_colorbar(fig, ax, mappable, label: str):
     _, axis_lw, axis_color = _STATE["axis"]
     cb.outline.set_linewidth(axis_lw)
     cb.outline.set_edgecolor(axis_color)
-    cb.ax.tick_params(direction="out", width=axis_lw, length=MAJOR_LEN, color=axis_color)
+    cb.ax.tick_params(direction="out", width=axis_lw, length=tick_lengths(axis_lw)[0], color=axis_color)
     cb.ax.minorticks_off()
     return cb
 
@@ -1101,7 +1156,7 @@ def stacked_bars(ax, categories, parts: dict, colors: dict, decimals: int = 2,
       energies) are drawn upwards on a downward axis, 0 at the bottom.
     - The axis ends at the labeled tick above the largest total + headroom. Each
       total is written at the end of its bar (ps.label_bar, `decimals` places); the
-      values of the parts are not written inside the bars: put them in the README
+      values of the parts are not written inside the bars: put them in the notes of plot.py
       and the caption.
     - fill: "solid", "pale" or "gradient" (see BAR_FILLS).
     - legend: parts listed top to bottom in the order they are stacked (top part first).
@@ -1302,14 +1357,14 @@ def incar_true(incar_path: str | Path, tag: str, default=_NO_DEFAULT) -> bool:
     A tag that is not in the file has no safe answer: VASP defaults differ between
     tags and versions (for LCLIMB, VTST documents disagree). So an absent tag raises
     ValueError unless you pass default=True/False yourself; if you do, say so in the
-    figure README."""
+    notes at the top of plot.py."""
     v = incar_value(incar_path, tag)
     if v is None:
         if default is _NO_DEFAULT:
             raise ValueError(
                 f"{tag} is not set in {incar_path}. Its default depends on the VASP/VTST "
                 f"version, so do not guess: write {tag} into the INCAR copy, or pass "
-                "default=True/False and state that assumption in the README.")
+                "default=True/False and state that assumption in the notes at the top of plot.py.")
         return bool(default)
     return v.strip(".").upper().startswith("T")
 
@@ -1320,7 +1375,7 @@ def smooth_density(H, sigma_bins: float, periodic: bool = True):
     sigma_bins is the Gaussian width in bins (sigma in Å / bin width in Å).
     periodic=True wraps around the cell edges (MD in a periodic cell). The
     kernel is normalized, so the total (number of atoms) is unchanged.
-    Write the bin width and sigma into the figure README."""
+    Write the bin width and sigma into the notes at the top of plot.py."""
     H = np.asarray(H, float)
     if sigma_bins <= 0:
         return H.copy()
@@ -1374,7 +1429,7 @@ class PlaneMap:
         if self.origin is None:
             raise ValueError("this plane file holds only 2D coordinates, so atoms cannot be "
                              "projected; read their positions off Multiwfn's labelled map "
-                             "and write them into the README")
+                             "and write them into the notes at the top of plot.py")
         d = np.atleast_2d(np.asarray(xyz, float)) - self.origin
         return d @ self.e1, d @ self.e2, np.abs(d @ np.cross(self.e1, self.e2))
 
@@ -1506,6 +1561,26 @@ def _read_eigenval(path: str | Path):
     return nelect, kpts, wts, eig, occ
 
 
+def _filled_per_spin(wts: np.ndarray, occ: np.ndarray):
+    """Completely filled bands of each spin channel [n_up, n_down] (ISPIN=2), from the
+    occupations; None when a band is partly filled or the filling changes with k (metal)."""
+    idx = np.where(wts > 0)[0]
+    o = occ[:, idx if len(idx) else slice(None)]
+    if np.any((o > 0.02) & (o < 0.98)):
+        return None
+    filled = (o > 0.5).sum(axis=2)                       # (spin, k)
+    if np.any(filled.min(axis=1) != filled.max(axis=1)):
+        return None
+    return [int(n) for n in filled[:, 0]]
+
+
+def _edges_per_k(eig: np.ndarray, nocc) -> tuple[np.ndarray, np.ndarray]:
+    """Top filled and bottom empty energy at every k-point, whichever spin holds it."""
+    v = [eig[s, :, n - 1] for s, n in enumerate(nocc) if n > 0]
+    c = [eig[s, :, n] for s, n in enumerate(nocc)]
+    return np.max(v, axis=0), np.min(c, axis=0)
+
+
 def _occupied_bands(nelect: int, wts: np.ndarray, occ: np.ndarray):
     """Number of completely filled bands, taken from the OCCUPATIONS in EIGENVAL
     (they are right for ISPIN=1, spin-orbit coupling, and any electron count),
@@ -1532,18 +1607,25 @@ def _occupied_bands(nelect: int, wts: np.ndarray, occ: np.ndarray):
 
 
 def _band_edges(nelect, wts, eig, occ, what="EIGENVAL"):
-    """(nocc, v, c) with v, c = top filled / bottom empty band at every k-point,
+    """(nocc per spin, v, c) with v, c = top filled / bottom empty band at every k-point,
     or None for a metal (partly filled band, or valence and conduction bands
     overlapping at some k)."""
-    nocc = _occupied_bands(nelect, wts, occ)
+    if eig.shape[0] == 2:
+        nocc = _filled_per_spin(wts, occ)
+        if nocc is not None and sum(nocc) != nelect:
+            raise ValueError(f"{what}: {nocc[0]} up + {nocc[1]} down filled bands do not add up to "
+                             f"NELECT = {nelect}; check the calculation")
+    else:
+        nocc = _occupied_bands(nelect, wts, occ)
+        nocc = None if nocc is None else [nocc]
     if nocc is None:
         return None
-    if nocc == 0:
+    if sum(nocc) == 0:
         raise ValueError(f"{what}: no filled band")
-    if nocc >= eig.shape[2]:
+    if max(nocc) >= eig.shape[2]:
         raise ValueError(f"{what} has no empty band (NBANDS is too small), so the gap cannot "
                          "be located; rerun with more bands")
-    v, c = eig[0, :, nocc - 1], eig[0, :, nocc]
+    v, c = _edges_per_k(eig, nocc)
     if c.min() <= v.max():
         return None
     return nocc, v, c
@@ -1633,8 +1715,6 @@ def read_bands(folder: str | Path = ".", eigenval: str = "EIGENVAL",
     # labels joined with "|" are two math strings; merge into one
     labels = [lab.replace("$|$", "|") for lab in labels]
 
-    if eig.shape[0] == 2:
-        raise ValueError("ISPIN=2 band structures are not supported yet; ask the user")
     out = Bands()
     out.x, out.ticks, out.labels = x, ticks, labels
     out.source = f"{eigenval}, {p.name}, {kpath}" + (
@@ -1656,7 +1736,7 @@ def read_bands(folder: str | Path = ".", eigenval: str = "EIGENVAL",
         out.zero_eV = float(v_all.max())
         out.gap = float(c_all.min() - v_all.max())    # the real gap, whatever the path
         out.direct = _is_direct(v_all, c_all)
-        v, c = path_e[0, :, nocc - 1], path_e[0, :, nocc]
+        v, c = _edges_per_k(path_e, nocc)
         out.gap_path = float(c.min() - v.max())
         tol = 2e-3
         out.off_path = bool(v.max() < v_all.max() - tol or c.min() > c_all.min() + tol)
@@ -1677,7 +1757,7 @@ def band_energy_range(bands: Bands, above_cbm: float = 3.0, group_gap: float = 1
     """Default energy window: from just below the bottom of the valence-band
     group touching the VBM (bands separated by > group_gap eV start a new
     group) to about 3 eV above the CBM, both rounded to whole eV."""
-    e = bands.energy[0]
+    e = np.concatenate(list(bands.energy), axis=1)          # both spins
     lows = sorted(((e[:, b].min(), e[:, b].max()) for b in range(e.shape[1])
                    if e[:, b].max() <= 1e-6), key=lambda t: -t[1])
     bottom = 0.0
@@ -1692,12 +1772,16 @@ def band_energy_range(bands: Bands, above_cbm: float = 3.0, group_gap: float = 1
 
 def plot_bands(ax, bands: Bands, ylim=None, mark_gap: bool = True):
     """Draw a band structure by the skill's rules on a 'tall' canvas and return
-    the y limits (use the same ones for the DOS strip)."""
+    the y limits (use the same ones for the DOS strip). Spin-polarised bands: spin up
+    solid navy, spin down dashed red (say so in the caption); band edges stay black dots."""
     lo, hi = ylim or band_energy_range(bands)
-    styles = ["-", "--"]
-    for s in range(bands.energy.shape[0]):
-        for b in range(bands.energy.shape[2]):
-            ax.plot(bands.x, bands.energy[s, :, b], color="0.15", lw=DATA_LW, ls=styles[s])
+    spin = bands.energy.shape[0] == 2
+    looks = [(tone(CATEGORICAL[0]), "-"), (tone(CATEGORICAL[1]), "--")] if spin else [("0.15", "-")]
+    vbm_color, cbm_color = ("0.15", "0.15") if spin else (tone(CATEGORICAL[1]), tone(CATEGORICAL[0]))
+    for (color, ls), energy in zip(looks, bands.energy):
+        for b in range(energy.shape[1]):
+            if energy[:, b].max() >= lo - 1 and energy[:, b].min() <= hi + 1:
+                ax.plot(bands.x, energy[:, b], color=color, lw=DATA_LW, ls=ls)
     for t in bands.ticks[1:-1]:
         ax.axvline(t, color="0.6", lw=DATA_LW, zorder=0.4, gid="reference")
     ax.axhline(0, **REFERENCE_LINE)
@@ -1711,9 +1795,9 @@ def plot_bands(ax, bands: Bands, ylim=None, mark_gap: bool = True):
     ax.set_ylabel(r"$E-E_{\rm F}$ (eV)" if bands.metal else r"$E-E_{\rm VBM}$ (eV)")
     if mark_gap and not bands.metal and bands.vbm is not None:
         (xv, ev), (xc, ec) = bands.vbm, bands.cbm
-        ax.plot([xv], [ev], "o", color=tone(CATEGORICAL[1]), ms=MARKER_SIZE, mew=0,
+        ax.plot([xv], [ev], "o", color=vbm_color, ms=MARKER_SIZE, mew=0,
                 clip_on=False, zorder=3)
-        ax.plot([xc], [ec], "o", color=tone(CATEGORICAL[0]), ms=MARKER_SIZE, mew=0,
+        ax.plot([xc], [ec], "o", color=cbm_color, ms=MARKER_SIZE, mew=0,
                 clip_on=False, zorder=3)
         # arrow at the CBM: from E = 0 (VBM level) up to the CBM
         ax.annotate("", xy=(xc, ec), xytext=(xc, ev),
@@ -1725,14 +1809,14 @@ def plot_bands(ax, bands: Bands, ylim=None, mark_gap: bool = True):
 
 
 def bands_summary(bands: Bands) -> str:
-    """Lines for the figure README."""
+    """Lines for the notes at the top of plot.py."""
     if bands.metal:
         return (f"- Data: {bands.source}\n- Metal: zero = E-fermi from OUTCAR "
                 f"({bands.zero_eV:.4f} eV, last E-fermi in the file; take it from the SCF run "
                 "that made the charge density, a non-self-consistent band run can shift it)\n")
     s = (f"- Data: {bands.source}\n"
          f"- Zero: VBM = {bands.zero_eV:.4f} eV (highest occupied band, band "
-         f"{bands.nocc}, over all k-points)\n"
+         f"{' up / '.join(map(str, bands.nocc))}{' down' if len(bands.nocc) == 2 else ''}, over all k-points)\n"
          f"- Gap (all k-points in EIGENVAL): {bands.gap:.3f} eV, "
          f"{'direct' if bands.direct else 'indirect'} (direct = one k-point holds both edges)\n")
     if bands.off_path:
@@ -1754,7 +1838,16 @@ class Dos:
       orbitals {symbol: {"s": .., "p": .., "d": ..}} (LORBIT 10/11 only), or {}
       metal, vbm/cbm (eV, relative to the zero; None for metals), gap,
       zero_eV (absolute energy of the zero), formula_units, nspin, source
+      emax     energy above which the calculation has no more states (CP2K: last
+               eigenvalue), relative to the zero; None = no such limit
+      note     extra lines for the notes in plot.py (broadening, what was skipped)
+    pubplots.read_cp2k_pdos and read_multiwfn_dos return the same object, so plot_dos
+    draws all of them.
     """
+    emax = None
+    note = ""
+    formula_units = None
+    opdos = None
 
 
 def element_symbol(name: str) -> str:
@@ -1762,6 +1855,10 @@ def element_symbol(name: str) -> str:
     Anything that does not look like such a name is returned unchanged."""
     m = re.fullmatch(r"([A-Z][a-z]?)(?:[_/.-]\w*)?", name.strip())
     return m.group(1) if m else name.strip()
+
+
+def _is_element(name: str) -> bool:
+    return bool(re.fullmatch(r"[A-Z][a-z]?", name))
 
 
 def _atom_symbols(poscar: Path) -> list[str]:
@@ -1801,7 +1898,7 @@ def read_dos(folder: str | Path = ".", formula_units: float | None = None,
     (zero = E-fermi, no gap)."""
     if not formula_units or formula_units <= 0:
         raise ValueError("formula_units is required (number of formula units in the "
-                         "cell); write the value into the figure README")
+                         "cell); write the value into the notes at the top of plot.py")
     folder = Path(folder)
     lines = (folder / doscar).read_text(encoding="utf-8", errors="replace").splitlines()
     natoms = int(lines[0].split()[0])
@@ -1838,8 +1935,6 @@ def read_dos(folder: str | Path = ".", formula_units: float | None = None,
     out.source = f"{doscar}, {p.name}, {eigenval}"
     ev = folder / eigenval
     metal, vbm_abs, cbm_abs = True, None, None
-    if nspin == 2:
-        raise ValueError("ISPIN=2 DOS: zero must be chosen by hand for now; ask the user")
     if ev.exists():
         nelect, _k, wts, eig, occ = _read_eigenval(ev)
         edges = _band_edges(nelect, wts, eig, occ, eigenval)
@@ -1867,9 +1962,12 @@ def dos_energy_range(dos: Dos, above_cbm: float = 3.0, group_gap: float = 1.0):
     group_gap eV of empty DOS start a new group) up to about 3 eV above the CBM,
     both rounded to whole eV. Metals: 6 eV below and above E_F."""
     if dos.metal:
-        return -6.0, 6.0
+        return -6.0, 6.0 if dos.emax is None else float(max(1, min(6, math.floor(dos.emax))))
     t = dos.total.sum(axis=0)
     occ = dos.energy <= 1e-6
+    up = 1.0 if dos.cbm is None else dos.cbm + above_cbm       # no empty states known: stop just above
+    if dos.emax is not None:
+        up = max(1.0, min(up, dos.emax))
     on = occ & (t > 0.01 * t[occ].max())
     e = dos.energy
     bottom = 0.0
@@ -1877,7 +1975,7 @@ def dos_energy_range(dos: Dos, above_cbm: float = 3.0, group_gap: float = 1.0):
         if e[i] < bottom - group_gap:
             break
         bottom = min(bottom, e[i])
-    return float(math.floor(bottom - 0.5)), float(math.ceil(dos.cbm + above_cbm))
+    return float(math.floor(bottom - 0.5)), float(math.floor(up) if dos.emax is not None else math.ceil(up))
 
 
 def plot_dos(ax, dos: Dos, reg: "ColorRegistry", xlim=None, kind="elements",
@@ -1886,8 +1984,13 @@ def plot_dos(ax, dos: Dos, reg: "ColorRegistry", xlim=None, kind="elements",
     total as light grey fill, one line per element (kind="elements"), total only (kind="total") or per
     orbital of the elements given in `kind` as {"S": ["p"], ...}; gradient fill;
     gap arrow. Returns (xlim, ymax). Add the legend yourself with
-    ps.place_legend(ax) after any extra labels."""
+    ps.place_legend(ax) after any extra labels. Spin-polarised: spin up drawn upwards,
+    spin down downwards (negative), same colour for the same element."""
     lo, hi = xlim or dos_energy_range(dos)
+    if dos.emax is not None and hi > dos.emax + 0.05:
+        raise ValueError(f"the calculation has no states above {dos.emax:.2f} eV (it was run with too few "
+                         f"empty orbitals), so the DOS would look empty up to {hi:g} eV; end xlim below "
+                         "that, or rerun with more (CP2K: ADDED_MOS / NLUMO)")
     sel = (dos.energy >= lo) & (dos.energy <= hi)
     if not sel.any():
         raise ValueError(f"no DOS points between {lo:g} and {hi:g} eV (relative to the zero); "
@@ -1902,7 +2005,8 @@ def plot_dos(ax, dos: Dos, reg: "ColorRegistry", xlim=None, kind="elements",
     elif kind == "elements":
         if not dos.elements:
             raise ValueError("DOSCAR has no per-atom DOS; run with LORBIT = 11 (or 10)")
-        curves = [(sym, None, v, reg.color(sym)) for sym, v in dos.elements.items()]
+        curves = [(sym, None, v, reg.color(sym, "element" if _is_element(sym) else "series"))
+                  for sym, v in dos.elements.items()]
     else:
         if not dos.orbitals:
             raise ValueError("DOSCAR has no per-atom DOS; run with LORBIT = 11 (or 10)")
@@ -1927,39 +2031,46 @@ def plot_dos(ax, dos: Dos, reg: "ColorRegistry", xlim=None, kind="elements",
             ax.plot(e, y, color=c, label=name if s == 0 else None, zorder=2)
         ymax = max(ymax, v[:, sel].max())
     ax.axvline(0, **REFERENCE_LINE)
+    if dos.nspin == 2:
+        ax.axhline(0, color="0.15", lw=DATA_LW, zorder=2.5, gid="reference")
     ax.set_xlim(lo, hi)
     ax.xaxis.set_major_locator(mpl.ticker.MultipleLocator(_nice_step(hi - lo, 7)))
     if dos.nspin == 2:
-        nice_limits(ax, ymax, start_at_zero=True)
+        nice_limits(ax, ymax, start_at_zero=True, max_ticks=4)
         top = ax.get_ylim()[1]
         ax.set_ylim(-top, top)
     else:
         nice_limits(ax, ymax)
     ax.set_xlabel(r"$E-E_{\rm F}$ (eV)" if dos.metal else r"$E-E_{\rm VBM}$ (eV)")
-    ax.set_ylabel("DOS (states/eV/f.u.)")
+    ax.set_ylabel("DOS (states/eV/f.u.)" if dos.formula_units else "DOS (states/eV)")
     if mark_gap and not dos.metal and dos.gap is not None and dos.cbm <= hi:
         top = ax.get_ylim()[1]
         yarrow = 0.12 * top
         ax.annotate("", xy=(dos.cbm, yarrow), xytext=(0.0, yarrow),
                     arrowprops=dict(arrowstyle="<->", lw=DATA_LW, color="0.15",
                                     shrinkA=0, shrinkB=0))
+        pt = (top - ax.get_ylim()[0]) / (ax.get_window_extent().height / ax.figure.dpi * 72)   # 1 pt in data units
         place_text(ax, f"{dos.gap:.2f} eV", x_range=(max(lo, -1.5), min(hi, dos.cbm + 1.5)),
-                   y_range=(yarrow, 0.6 * top), prefer="bottom")
+                   y_range=(yarrow + 4.5 * pt, max(0.6 * top, yarrow + 20 * pt)), prefer="bottom")
     return (lo, hi), ymax
 
 
 def dos_summary(dos: Dos) -> str:
-    """Lines for the figure README."""
-    s = (f"- Data: {dos.source}\n- DOS divided by {dos.formula_units:g} formula unit(s) "
-         "of the cell; no extra smoothing (broadening is the one used in the VASP run)\n")
-    s += ("- Element/orbital curves are projections onto spheres around the atoms (RWIGS); "
-          "they do not add up to the total DOS\n")
+    """Lines for the notes at the top of plot.py."""
+    per = f"divided by {dos.formula_units:g} formula unit(s)" if dos.formula_units else "for the whole cell"
+    s = f"- Data: {dos.source}\n- DOS {per}\n"
+    s += dos.note or ("- No extra smoothing (broadening is the one used in the VASP run)\n"
+                      "- Element/orbital curves are projections onto spheres around the atoms (RWIGS); "
+                      "they do not add up to the total DOS\n")
+    if dos.nspin == 2:
+        s += "- Spin-polarised: spin down is drawn negative, a plotting convention\n"
     if dos.metal:
-        s += f"- Metal: zero = E-fermi ({dos.zero_eV:.4f} eV, from DOSCAR)\n"
+        s += f"- Metal or smeared occupations: zero = Fermi level ({dos.zero_eV:.4f} eV)\n"
     else:
-        s += (f"- Zero: VBM = {dos.zero_eV:.4f} eV (from EIGENVAL, all k-points)\n"
-              f"- Gap: {dos.gap:.3f} eV (EIGENVAL k-points, not the DOS edge)\n")
-    s += "- Per-atom DOS: " + (", ".join(dos.elements) if dos.elements else "none (LORBIT = 0)") + "\n"
+        s += f"- Zero: VBM = {dos.zero_eV:.4f} eV\n"
+        s += (f"- Gap: {dos.gap:.3f} eV (from the eigenvalues, not the DOS edge)\n" if dos.gap is not None
+              else "- Gap: unknown, the calculation holds no empty states\n")
+    s += "- Projected onto: " + (", ".join(dos.elements) if dos.elements else "nothing (total only)") + "\n"
     return s
 
 
@@ -2067,7 +2178,10 @@ def _audit_style(fig) -> dict[str, list[str]]:
 
     children = {id(c) for ax in fig.axes for c in ax.child_axes}
     axis_name, axis_lw, axis_color = _STATE["axis"]
+    major_len, minor_len = tick_lengths(axis_lw)
     for ax in _all_axes(fig):
+        if getattr(ax, "_pubstyle_picture", False):       # composite: a pasted picture, no axes
+            continue
         is_colorbar = getattr(ax, "_pubstyle_colorbar", False)
         for axis, nm in ((ax.xaxis, "x"), (ax.yaxis, "y")):
             for t in axis.get_majorticklabels() + axis.get_minorticklabels():
@@ -2075,8 +2189,8 @@ def _audit_style(fig) -> dict[str, list[str]]:
             text(axis.label, LABEL_PT, f"{nm} axis title")
             # read the tick objects themselves: get_tick_params() only reports values
             # that were set explicitly, not the ones that came from rcParams
-            for which, ticks, want_len in (("major", axis.get_major_ticks(), MAJOR_LEN),
-                                           ("minor", axis.get_minor_ticks(), MINOR_LEN)):
+            for which, ticks, want_len in (("major", axis.get_major_ticks(), major_len),
+                                           ("minor", axis.get_minor_ticks(), minor_len)):
                 for tk in ticks:
                     direction = getattr(tk, "_tickdir", None)
                     if direction not in (None, "out"):
@@ -2134,7 +2248,7 @@ def _audit_style(fig) -> dict[str, list[str]]:
                     bad["line"].append(f"line collection (error bars?) is {max(widths):g} pt, "
                                        f"must be {DATA_LW:g} pt")
     for t in fig.texts:
-        text(t, ANNOT_PT, "figure text")
+        text(t, PANEL_PT if t.get_gid() == "panel" else ANNOT_PT, "figure text")
     return bad
 
 
@@ -2142,6 +2256,22 @@ def _fmt_problems(items: list[str], limit: int = 5) -> str:
     items = list(dict.fromkeys(items))               # drop exact repeats, keep order
     more = f"; +{len(items) - limit} more" if len(items) > limit else ""
     return "; ".join(items[:limit]) + more
+
+
+def _crowded_ticks(fig, r) -> list[str]:
+    """Axes whose neighbouring tick numbers touch each other."""
+    out = []
+    for ax in _all_axes(fig):
+        if not ax.axison:
+            continue
+        for axis, nm in ((ax.xaxis, "x"), (ax.yaxis, "y")):
+            lo, hi = sorted(axis.get_view_interval())
+            boxes = [t.label1.get_window_extent(r) for t in axis.get_major_ticks()
+                     if t.label1.get_visible() and t.label1.get_text() and lo - 1e-9 <= t.get_loc() <= hi + 1e-9]
+            boxes.sort(key=lambda b: b.x0 if nm == "x" else b.y0)
+            if any(_overlaps(a, b) for a, b in zip(boxes, boxes[1:])):
+                out.append(f"the {nm} axis '{axis.label.get_text()[:30]}'")
+    return out
 
 
 def check_figure(fig) -> list[str]:
@@ -2196,6 +2326,13 @@ def check_figure(fig) -> list[str]:
     out.append("FAIL layout: something is cut off at the canvas " + ", ".join(cut)
                if cut else "PASS layout: nothing cut off at the canvas edges")
 
+    crowded = _crowded_ticks(fig, r)
+    if crowded:
+        out.append("FAIL ticks: tick numbers touch on " + ", ".join(crowded) + "; use a larger tick step "
+                   "(nice_limits max_ticks=4, or ax.xaxis.set_major_locator)")
+    if hasattr(fig, "_pubstyle_panels"):
+        import pubcompose
+        out.extend(pubcompose.check_page(fig, r))
     out.extend(_check_overlaps(fig, r))
     for i, ax in enumerate(fig.axes):
         for axis in (ax.xaxis, ax.yaxis):
@@ -2299,10 +2436,10 @@ def _embed_svg_fonts(path: Path) -> str:
 
 # Daily output: a PNG to look at and a PDF (vector) for slides and layouts. The files
 # journals ask for at submission (SVG, 1200-dpi TIFF, transparent PNG) are made only on
-# request: `python plot.py --submit`, or formats=SUBMIT_FORMATS.
+# request: `python plot.py --submit`, or formats=SUBMIT_FORMATS; they go to figures/_submit/.
 DAILY_FORMATS = ("png", "pdf")
 SUBMIT_FORMATS = ("png", "pdf", "svg", "tif", "transparent")
-PREVIEW_DIR = "_preview"
+SRC_DIR, SUBMIT_DIR, DRAFT_DIR = "_src", "_submit", "draft"
 
 
 def submit_requested(argv=None) -> bool:
@@ -2320,116 +2457,132 @@ def _formats(formats) -> tuple[str, ...]:
     return formats
 
 
-def prepare_output(folder: str | Path, name: str) -> Path:
-    """<folder>/output/, ready for a fresh drawing of figure `name`.
+def _modes(modes) -> tuple[str, ...]:
+    modes = tuple(modes)
+    if not modes or any(m not in MODES for m in modes) or len(set(modes)) != len(modes):
+        raise ValueError(f"modes must be a non-empty selection of {MODES}, got {modes!r}")
+    return modes
 
-    output/ belongs to plot.py: files of this figure from an earlier run (any mode, any
-    format, also in subfolders such as output/packages/) and checks.txt are removed, so
-    nothing stale is left next to the new files; emptied subfolders go too.
-    Subfolders of the layout before 0.10.0 (output/normal/, output/soft/) move to
-    archive/output_<date>/ instead of being deleted."""
-    import datetime
+
+def require_filled(script: str | Path) -> None:
+    """Stop when a plot.py still holds template placeholders (two underscores, capitals,
+    two underscores): the notes at its top are the only record of where the data came from."""
+    left = re.findall(r"__[A-Z][A-Z_]*__", Path(script).read_text(encoding="utf-8"))
+    if left:
+        sys.exit(f"{Path(script).name} is still the template: replace "
+                 + ", ".join(dict.fromkeys(left)) + " (what the figure shows, where the data came "
+                 "from, which column is which), then run it again.")
+
+
+def figure_root(folder: str | Path) -> Path | None:
+    """The folder the pictures go to: figures/ for figures/_src/<figure>/. None outside a project."""
+    src = Path(folder).resolve().parent
+    return src.parent if src.name == SRC_DIR and (src / "_style").is_dir() else None
+
+
+def file_stem(name: str, mode: str, modes) -> str:
+    """01_LPSC_DOS_soft while several colour modes are drawn, 01_LPSC_DOS once one is chosen."""
+    return name if len(modes) == 1 else f"{name}_{mode}"
+
+
+def _files_of(name: str, folder: Path) -> list[Path]:
+    """Every picture of figure `name` in `folder` (any mode, any format), nothing else."""
+    if not folder.is_dir():
+        return []
+    pat = re.compile(re.escape(name) + r"(_normal|_soft)?(_transparent)?\.(png|pdf|svg|tif)")
+    return [f for f in folder.iterdir() if f.is_file() and pat.fullmatch(f.name)]
+
+
+def publish(folder: str | Path, name: str, stage: str | Path, results: dict[str, list[str]],
+            submit=()) -> list[Path]:
+    """Move freshly drawn files from the temporary folder `stage` to where they belong.
+
+    No FAIL: the pictures of figure `name` replace the old ones in the figure root (in
+    `folder` itself outside a project); files named in `submit` go to <root>/_submit/.
+    Any FAIL: the figure root keeps what it had, and the new files go to <folder>/draft/
+    together with checks.txt, so a wrong figure never sits among the good ones."""
     import shutil
-    folder = Path(folder)
-    out = folder / "output"
-    legacy = [d for d in ("normal", "soft") if (out / d).is_dir()]
-    if legacy:
-        archive = folder / "archive"
-        archive.mkdir(exist_ok=True)
-        keep, n = archive / f"output_{datetime.date.today()}", 2
-        while keep.exists():
-            keep = archive / f"output_{datetime.date.today()}_{n}"
-            n += 1
-        keep.mkdir()
-        for d in legacy:
-            shutil.move(str(out / d), str(keep / d))
-        print(f"old output layout (output/{'/, output/'.join(legacy)}/) moved to {keep}")
-    out.mkdir(parents=True, exist_ok=True)
-    for f in out.iterdir():
-        if f.is_file() and (f.name.startswith(name + "_") or f.name == "checks.txt"):
+    folder, stage = Path(folder).resolve(), Path(stage)
+    home, draft = figure_root(folder) or folder, folder / DRAFT_DIR
+    files = sorted(f for f in stage.iterdir() if f.is_file())
+    if draft.is_dir():
+        shutil.rmtree(draft)
+    if any(c.startswith("FAIL") for r in results.values() for c in r):
+        draft.mkdir()
+        for f in files:
+            shutil.move(str(f), str(draft / f.name))
+        (draft / "checks.txt").write_text(
+            "\n\n".join(f"[{m}]\n" + "\n".join(lines) for m, lines in results.items()) + "\n",
+            encoding="utf-8")
+        print(f"-> NOT finished: fix every FAIL above. Draft and checks: {draft}")
+        return []
+    out = []
+    try:
+        for f in _files_of(name, home) + _files_of(name, home / SUBMIT_DIR):
             f.unlink()
-        elif f.is_dir():                              # e.g. output/packages/ of structure figures
-            for g in f.iterdir():
-                if g.is_file() and g.name.startswith(name + "_"):
-                    g.unlink()
-            if not any(f.iterdir()):
-                f.rmdir()
+        for f in files:
+            dest = home / SUBMIT_DIR if f.name in submit else home
+            dest.mkdir(exist_ok=True)
+            shutil.move(str(f), str(dest / f.name))
+            out.append(dest / f.name)
+    except PermissionError as e:
+        sys.exit(f"cannot replace {e.filename}: close it in the program that has it open, then run again")
+    if (home / SUBMIT_DIR).is_dir() and not any((home / SUBMIT_DIR).iterdir()):
+        (home / SUBMIT_DIR).rmdir()
+    for f in out:
+        if f.suffix == ".png" and f.parent == home:
+            print(f"-> {f}")
     return out
 
 
-def write_checks(out: str | Path, results: dict[str, list[str]]) -> Path:
-    """One checks.txt for all colour modes of a figure."""
-    path = Path(out) / "checks.txt"
-    blocks = [f"[{mode}]\n" + "\n".join(lines) for mode, lines in results.items()]
-    path.write_text("\n\n".join(blocks) + "\n", encoding="utf-8")
-    return path
-
-
-def publish_preview(folder: str | Path, pngs, passed: bool = True) -> list[Path]:
-    """Copy a figure's PNGs into <figure root>/_preview/, the one folder where the user
-    browses every figure of the project. Only figures without a FAIL go there: with
-    passed=False the figure's old previews are removed instead. Previews of figure
-    folders that no longer exist are removed too. Does nothing outside a project (the
-    figure folder's parent must hold _style/)."""
-    import shutil
-    folder = Path(folder).resolve()
-    root = folder.parent
-    if not (root / "_style").is_dir():
-        return []
-    prev = root / PREVIEW_DIR
-    prev.mkdir(exist_ok=True)
-    pngs = [Path(p) for p in pngs]
-    keep = {p.name for p in pngs} if passed else set()
-    figures = {d.name for d in root.iterdir() if d.is_dir() and re.match(r"\d{3}_", d.name)}
-    for f in prev.iterdir():
-        if not f.is_file():
-            continue
-        owner = next((d for d in figures if f.name.startswith(d + "_")), None)
-        if owner is None or (owner == folder.name and f.name not in keep):
-            f.unlink()
-    copied = []
-    if passed:
-        for p in pngs:
-            shutil.copy2(p, prev / p.name)
-            copied.append(prev / p.name)
-    return copied
+def _is_submit_only(fname: str) -> bool:
+    return fname.endswith((".svg", ".tif", "_transparent.png"))
 
 
 def save_modes(draw, name: str, folder: str | Path = ".",
                modes: tuple[str, ...] = MODES, formats=None, axis=None) -> dict[str, list[str]]:
-    """Draw and save one figure in every colour mode, tidily:
+    """Draw and save one figure in every colour mode:
 
-        <folder>/output/<name>_normal.png, <name>_normal.pdf
-        <folder>/output/<name>_soft.png,   <name>_soft.pdf
-        <folder>/output/checks.txt          (both modes)
-        with --submit also <name>_<mode>.svg, .tif, _transparent.png
+        figures/<name>_normal.png|.pdf and <name>_soft.png|.pdf     (several modes)
+        figures/<name>.png|.pdf                                     (one mode)
+        figures/_submit/<name>.svg, .tif, _transparent.png          (only with --submit)
+        figures/_src/<name>/draft/                                  (instead, when a check FAILs)
 
-    and, when no check FAILed, the PNGs into <figure root>/_preview/.
     draw() builds and returns a NEW figure (ps.new_figure inside it, colours from a
     ColorRegistry created inside it); it is called once per mode, after apply(mode, axis).
-    axis: the axis style (preset name or dict(lw=..., color=...)), see AXIS_STYLES.
+    axis: the axis style (preset name or dict(lw=..., color=...)), None = the default.
     Returns {mode: checks}. The style is set back to "normal" and the default axis afterwards."""
-    modes = tuple(modes)
-    if not modes or any(m not in MODES for m in modes) or len(set(modes)) != len(modes):
-        raise ValueError(f"modes must be a non-empty selection of {MODES}, got {modes!r}")
+    import tempfile
+    modes = _modes(modes)
+    if _STATE["capture"] is not None:              # a composite is collecting its panels
+        _STATE["capture"].append(("draw", draw, name, Path(folder)))
+        return {}
     formats = _formats(formats)
-    resolve_axis(axis)                             # a bad axis style fails before anything is deleted
-    out = prepare_output(folder, name)
+    resolve_axis(axis)                             # a bad axis style fails before anything is drawn
     results = {}
-    try:
-        for mode in modes:
-            apply(mode=mode, axis=axis)
-            fig = draw()
-            if not isinstance(fig, mpl.figure.Figure):
-                raise TypeError("draw() must return the figure it built (return fig)")
-            results[mode] = save(fig, f"{name}_{mode}", out, formats=formats, checks_file=False)
-    finally:
-        apply(mode="normal")
-    write_checks(out, results)
-    passed = not any(c.startswith("FAIL") for r in results.values() for c in r)
-    pngs = [out / f"{name}_{m}.png" for m in modes] if "png" in formats else []
-    publish_preview(folder, pngs, passed)
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            for mode in modes:
+                apply(mode=mode, axis=axis)
+                fig = draw()
+                if not isinstance(fig, mpl.figure.Figure):
+                    raise TypeError("draw() must return the figure it built (return fig)")
+                results[mode] = save(fig, file_stem(name, mode, modes), tmp, formats=formats,
+                                     checks_file=False)
+        finally:
+            apply(mode="normal")
+        publish(folder, name, tmp, results,
+                submit=[f.name for f in Path(tmp).iterdir() if _is_submit_only(f.name)])
     return results
+
+
+def print_checks(name: str, checks: list[str]) -> None:
+    """One line when all is well; every FAIL and NOTE otherwise."""
+    passed = sum(c.startswith("PASS") for c in checks)
+    print(f"[{name}] {passed} checks passed")
+    for line in checks:
+        if not line.startswith("PASS"):
+            print("  " + line)
 
 
 def save(fig, name: str, outdir: str | Path = ".", formats=None,
@@ -2437,8 +2590,7 @@ def save(fig, name: str, outdir: str | Path = ".", formats=None,
     """Save `fig` as name.png (white, 600 dpi) and name.pdf; with --submit (or
     formats=SUBMIT_FORMATS) also name.svg (font subset embedded), name.tif (white,
     1200 dpi, RGB, LZW) and name_transparent.png. Writes name_checks.txt unless
-    checks_file=False (save_modes writes one checks.txt instead). Prints the checks;
-    returns them."""
+    checks_file=False. Prints FAILs and NOTEs; returns all checks."""
     formats = _formats(formats)
     outdir = Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
@@ -2449,9 +2601,9 @@ def save(fig, name: str, outdir: str | Path = ".", formats=None,
     if "transparent" in formats:
         fig.savefig(outdir / f"{name}_transparent.png", dpi=600, transparent=True)
     if "pdf" in formats:
-        fig.savefig(outdir / f"{name}.pdf")
+        fig.savefig(outdir / f"{name}.pdf", dpi=600)      # dpi: images inside the PDF
     if "svg" in formats:
-        fig.savefig(outdir / f"{name}.svg")
+        fig.savefig(outdir / f"{name}.svg", dpi=600)
         try:
             checks.append(_embed_svg_fonts(outdir / f"{name}.svg"))
         except Exception as exc:                      # embedding must never lose the figure
@@ -2461,9 +2613,5 @@ def save(fig, name: str, outdir: str | Path = ".", formats=None,
     if checks_file:
         (outdir / f"{name}_checks.txt").write_text("\n".join(checks) + "\n", encoding="utf-8")
     plt.close(fig)
-    print(f"[{name}]")
-    for line in checks:
-        print("  " + line)
-    if any(c.startswith("FAIL") for c in checks):
-        print("  -> fix every FAIL before showing this figure to the user")
+    print_checks(name, checks)
     return checks

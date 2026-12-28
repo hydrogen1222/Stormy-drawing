@@ -366,7 +366,7 @@ def axis_presets_resolve_and_bad_values_raise():
         assert ps.resolve_axis(name) == (name, lw, color)
         assert ps.AXIS_LW_RANGE[0] <= lw <= ps.AXIS_LW_RANGE[1]
         assert ps._to_lab(color)[0] <= ps.AXIS_MAX_LIGHTNESS, name
-    assert ps.resolve_axis(None) == ("black_1.0pt", 1.0, "#000000")
+    assert ps.resolve_axis(None) == ("black_0.75pt", 0.75, "#000000")
     assert ps.resolve_axis(dict(lw=1.2, color="#333")) == ("custom (1.2 pt, #333333)", 1.2, "#333333")
     raises(ValueError, ps.resolve_axis, "grey_1pt", match="unknown axis style")
     raises(ValueError, ps.resolve_axis, dict(lw=3, color="k"), match="outside")
@@ -390,6 +390,7 @@ def axis_style_reaches_frame_ticks_and_colorbar():
         tick = ax.yaxis.get_major_ticks()[0].tick1line
         assert tick.get_markeredgewidth() == 0.75 and ps.to_hex(tick.get_markeredgecolor()).upper() == "#595959"
         assert cb.outline.get_linewidth() == 0.75
+        assert abs(tick.get_markersize() - ps.tick_lengths(0.75)[0]) < 1e-9 and ps.tick_lengths(1.0) == (3.2, 1.8)
         assert ps.to_hex(ax.yaxis.get_ticklabels()[0].get_color()) == "#000000"   # text stays black
         checks = ps.check_figure(fig)
         no_fail(checks)
@@ -401,7 +402,7 @@ def axis_style_reaches_frame_ticks_and_colorbar():
         ps.plt.close(fig)
     finally:
         ps.apply()
-    assert ps.current_axis() == ("black_1.0pt", 1.0, "#000000")
+    assert ps.current_axis() == ("black_0.75pt", 0.75, "#000000")
 
 
 @test
@@ -420,9 +421,9 @@ def save_modes_draws_every_mode_with_the_axis_style():
     for mode, checks in res.items():
         no_fail(checks)
         assert any("axis custom (1.25 pt, #1F2D4A)" in c for c in checks), checks
-    assert ps.current_axis()[0] == "black_1.0pt"            # back to the default afterwards
+    assert ps.current_axis()[0] == ps.DEFAULT_AXIS            # back to the default afterwards
     raises(ValueError, ps.save_modes, draw, folder.name, folder, axis="pink_9pt", match="unknown")
-    assert (folder / "output" / "001_axis_normal.png").exists()   # a bad style deletes nothing
+    assert (folder / "001_axis_normal.png").exists()   # a bad style deletes nothing
 
 
 # ---------------------------------------------------------------- the checker
@@ -545,17 +546,18 @@ def init_figure_puts_figures_in_the_chosen_root_and_finds_it_again():
     (proj / "ESP").mkdir(parents=True)
     r = run_py(INIT, proj, "ESP_colorbar", "--dir", "Draw")
     assert r.returncode == 0, r.stdout + r.stderr
-    assert (proj / "Draw" / "_style" / "pubstyle.py").exists()
-    assert (proj / "Draw" / "001_ESP_colorbar" / "plot.py").exists()
+    src = proj / "Draw" / "_src"
+    assert (src / "_style" / "pubstyle.py").exists() and (src / "01_ESP_colorbar" / "plot.py").exists()
+    assert [p.name for p in (proj / "Draw").iterdir()] == ["_src"]      # nothing else at the top
     assert not (proj / "figures").exists() and list((proj / "ESP").iterdir()) == []
     r = run_py(INIT, proj, "IRI_colorbar")                    # no --dir: Draw is found again
-    assert r.returncode == 0 and (proj / "Draw" / "002_IRI_colorbar").is_dir(), r.stdout
+    assert r.returncode == 0 and (src / "02_IRI_colorbar").is_dir(), r.stdout
     r = run_py(INIT, proj / "Draw", "IGMH_colorbar")          # the figure root itself works too
-    assert r.returncode == 0 and (proj / "Draw" / "003_IGMH_colorbar").is_dir(), r.stdout
+    assert r.returncode == 0 and (src / "03_IGMH_colorbar").is_dir(), r.stdout
     assert not (proj / "Draw" / "figures").exists()
-    r = run_py(INIT, "--update-style", proj)
-    assert r.returncode == 0 and not (proj / "figures").exists(), r.stdout
-    (proj / "Other" / "_style").mkdir(parents=True)
+    r = run_py(INIT, "--update", proj)
+    assert r.returncode == 0 and "up to date" in r.stdout and not (proj / "figures").exists(), r.stdout
+    (proj / "Other" / "_src" / "_style").mkdir(parents=True)
     r = run_py(INIT, proj, "X")
     assert r.returncode == 2 and "--dir" in r.stdout, r.stdout
     r = run_py(INIT, proj, "X", "--dir", "a/b")
@@ -566,11 +568,27 @@ def init_figure_puts_figures_in_the_chosen_root_and_finds_it_again():
 def init_figure_rejects_bad_names():
     proj = TMP / "names"
     proj.mkdir()
-    for bad in ("001_DOS", "001", "has space", "ends.", "CON", "nul.txt", "中文"):
+    for bad in ("001_DOS", "001", "01_DOS", "has space", "ends.", "CON", "nul.txt", "中文",
+                "MLIP_active_learning_loop", "a" * 40):
         r = run_py(INIT, proj, bad)
         assert r.returncode == 2, f"name {bad!r} was accepted"
     assert not (proj / "figures").exists(), "a rejected name still created folders"
     assert run_py(INIT, proj, "Li6PS5Cl_DOS").returncode == 0
+
+
+def tops(folder: Path) -> list:
+    """Names directly in a folder, without Python's cache."""
+    return sorted(p.name for p in folder.iterdir() if p.name != "__pycache__")
+
+
+def fill_template(plot: Path, **values) -> str:
+    s = plot.read_text(encoding="utf-8")
+    for key, value in values.items():
+        assert f"__{key}__" in s, key
+        s = s.replace(f"__{key}__", value)
+    s = re.sub(r"__[A-Z][A-Z_]*__", "test", s)
+    plot.write_text(s, encoding="utf-8")
+    return s
 
 
 @test
@@ -579,53 +597,60 @@ def template_is_guarded_then_runs_end_to_end():
     proj.mkdir()
     r = run_py(INIT, proj, "Demo_curve")
     assert r.returncode == 0, r.stdout + r.stderr
-    folder = proj / "figures" / "001_Demo_curve"
-    plot = folder / "plot.py"
+    figures = proj / "figures"
+    folder = figures / "_src" / "01_Demo_curve"
+    plot, name = folder / "plot.py", folder.name
+    assert tops(folder) == ["data", "plot.py"]
     # 1. untouched template: stops with a clear message, no traceback
     r = run_py(plot, cwd=folder)
     assert r.returncode != 0 and "still the template" in (r.stdout + r.stderr), r.stdout + r.stderr
     assert "Traceback" not in r.stderr, r.stderr
-    # 2. filled in: runs and produces every output without FAIL
+    # 2. filled in: PNG and PDF per mode directly in figures/, nothing new in the source folder
     t = np.linspace(0, 10, 50)
-    assert sorted(p.name for p in folder.iterdir()) == ["README.md", "archive", "data", "plot.py"]
     np.savetxt(folder / "data" / "data.dat", np.column_stack([t, t ** 0.5]), header="t  y")
-    s = plot.read_text(encoding="utf-8")
-    for old, new in (("__DATA_FILE__", "data.dat"), ("__X_MEANING__", "time (ps)"),
-                     ("__Y_MEANING__", "signal (a.u.)"), ("__SERIES_KEY__", "Li"),
-                     ("__SERIES_LABEL__", "Li"), ("__X_LABEL__", "Time (ps)"),
-                     ("__Y_LABEL__", "Signal (a.u.)")):
-        s = s.replace(old, new)
-    plot.write_text(s, encoding="utf-8")
+    s = fill_template(plot, DATA_FILE="data.dat", SERIES="Li", X_LABEL="Time (ps)", Y_LABEL="Signal (a.u.)")
     r = run_py(plot, cwd=folder)
     assert r.returncode == 0, r.stdout + r.stderr
-    name = folder.name
-    # tidy: the folder top level stays five entries; output/ is flat: PNG + PDF per mode
-    # and one checks.txt, nothing else on a daily run
-    assert sorted(p.name for p in folder.iterdir()) == ["README.md", "archive", "data", "output", "plot.py"]
-    daily = sorted(f"{name}_{m}{x}" for m in ("normal", "soft") for x in (".pdf", ".png")) + ["checks.txt"]
-    assert sorted(p.name for p in (folder / "output").iterdir()) == daily
-    report = (folder / "output" / "checks.txt").read_text(encoding="utf-8")
-    assert "FAIL" not in report and "colour mode normal" in report and "colour mode soft" in report
-    # the PNGs of a figure without FAIL are in the project's _preview/ gallery
-    preview = proj / "figures" / "_preview"
-    assert sorted(p.name for p in preview.iterdir()) == [f"{name}_normal.png", f"{name}_soft.png"]
-    # --submit adds the journal formats, still flat
+    both = [f"{name}_{m}{x}" for m in ("normal", "soft") for x in (".pdf", ".png")]
+    assert tops(figures) == sorted(both + ["_src"]) and tops(folder) == ["data", "plot.py"], tops(figures)
+    # 3. --submit: the journal formats go to _submit/, the figure root stays as it was
     r = run_py(plot, "--submit", cwd=folder)
     assert r.returncode == 0, r.stdout + r.stderr
-    for mode in ("normal", "soft"):
-        for suffix in (".png", "_transparent.png", ".pdf", ".svg", ".tif"):
-            f = folder / "output" / f"{name}_{mode}{suffix}"
-            assert f.exists(), f"missing {f.relative_to(folder)}"
-    assert not [p for p in (folder / "output").iterdir() if p.is_dir()]
-    # the user has chosen: only that mode is drawn, the other mode's files (and the
-    # submit-only formats of the earlier run) are cleared without being asked
-    s = plot.read_text(encoding="utf-8").replace('MODES = ("normal", "soft")', 'MODES = ("soft",)')
-    plot.write_text(s, encoding="utf-8")
+    assert tops(figures) == sorted(both + ["_src", "_submit"])
+    assert tops(figures / "_submit") == sorted(f"{name}_{m}{x}" for m in ("normal", "soft")
+                                               for x in (".svg", ".tif", "_transparent.png"))
+    # 4. a figure that fails its checks: the good pictures stay, the draft goes to _src/<name>/draft/
+    good = (figures / f"{name}_soft.png").read_bytes()
+    plot.write_text(s.replace("    ax.set_xlim(x.min()", "    ax.grid(True)\n    ax.set_xlim(x.min()"), encoding="utf-8")
+    r = run_py(plot, cwd=folder)
+    assert "NOT finished" in r.stdout and "grid" in r.stdout, r.stdout + r.stderr
+    assert (figures / f"{name}_soft.png").read_bytes() == good
+    assert "FAIL axes" in (folder / "draft" / "checks.txt").read_text(encoding="utf-8")
+    assert (folder / "draft" / f"{name}_soft.png").exists()
+    # 5. the user has chosen: one mode, no suffix; every older file of this figure is gone, others stay
+    (figures / "01_Demo_curve_old_notes.txt").write_text("mine")
+    plot.write_text(s.replace('MODES = ("normal", "soft")', 'MODES = ("soft",)'), encoding="utf-8")
     r = run_py(plot, cwd=folder)
     assert r.returncode == 0, r.stdout + r.stderr
-    assert sorted(p.name for p in (folder / "output").iterdir()) == \
-        sorted(["checks.txt", f"{name}_soft.pdf", f"{name}_soft.png"])
-    assert sorted(p.name for p in preview.iterdir()) == [f"{name}_soft.png"]
+    assert tops(figures) == sorted([f"{name}.pdf", f"{name}.png", "01_Demo_curve_old_notes.txt", "_src"]), tops(figures)
+    assert tops(folder) == ["data", "plot.py"]                                     # draft/ cleared as well
+
+
+@test
+def keep_old_and_rename_move_everything_that_belongs_to_a_figure():
+    proj = TMP / "e2e"
+    figures = proj / "figures"
+    r = run_py(INIT, "--keep-old", proj, "Demo_curve")
+    assert r.returncode == 0, r.stdout + r.stderr
+    kept = [d for d in (figures / "_src" / "_old").iterdir() if d.name.startswith("01_Demo_curve_")]
+    assert len(kept) == 1 and tops(kept[0]) == ["01_Demo_curve.pdf", "01_Demo_curve.png", "data", "plot.py"]
+    r = run_py(INIT, "--rename", proj, "01", "Li_curve")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (figures / "01_Li_curve.png").exists() and not (figures / "01_Demo_curve.png").exists()
+    assert (figures / "_src" / "01_Li_curve" / "plot.py").read_text(encoding="utf-8").count("01_Li_curve")
+    assert (figures / "01_Demo_curve_old_notes.txt").exists()                      # not one of ours
+    r = run_py(INIT, "--rename", proj, "Nothing", "X")
+    assert r.returncode == 2 and "no figure called" in r.stdout, r.stdout
 
 
 @test
@@ -644,39 +669,103 @@ def save_modes_validates_and_leaves_the_style_normal():
     for r in res.values():
         no_fail(r)
     assert ps._STATE["mode"] == "normal"
-    assert (TMP / "sm" / "output" / "f_soft.pdf").exists()
-    assert not (TMP / "_preview").exists()          # not a project: no gallery
+    assert tops(TMP / "sm") == ["f_normal.pdf", "f_normal.png", "f_soft.pdf", "f_soft.png"]   # not a project: right here
 
 
 @test
-def an_old_output_layout_moves_to_archive_on_the_first_redraw():
-    """Figures drawn before 0.10.0 have output/normal/ and output/soft/; the first redraw
-    keeps them in archive/output_<date>/ and writes the flat layout."""
-    folder = TMP / "legacy" / "007_old_figure"
-    for mode in ("normal", "soft"):
-        (folder / "output" / mode).mkdir(parents=True)
-        (folder / "output" / mode / f"007_old_figure_{mode}.tif").write_bytes(b"old")
+def migrate_converts_an_old_project_without_losing_a_file():
+    """figures/NNN_name/{plot.py,README.md,data,output,archive} of version 0.14 -> flat layout."""
+    proj = TMP / "old_project"
+    old = proj / "Draw"
+    (old / "_style" / "archive").mkdir(parents=True)
+    (old / "_style" / "pubstyle.py").write_text('STYLE_VERSION = "0.14.0"\n', encoding="utf-8")
+    (old / "_style" / "colors.json").write_text('{"element": {"Li": "#00468B"}, "_palette": 2}', encoding="utf-8")
+    (old / "_style" / "archive" / "pubstyle_0.9.0.py").write_text("older")
+    (old / "_preview").mkdir()
+    for num, name, modes in (("001", "Li6PS5Cl_bulk_total_DOS", ("normal", "soft")), ("002", "MSD", ("soft",))):
+        f = old / f"{num}_{name}"
+        for sub in ("data", "output", "archive"):
+            (f / sub).mkdir(parents=True)
+        (f / "plot.py").write_text(
+            f'"""{f.name}"""\nimport sys\nfrom pathlib import Path\nHERE = Path(__file__).resolve().parent\n'
+            'sys.path.insert(0, str(HERE.parent / "_style"))\nimport pubstyle as ps\nAXIS = "black_1.0pt"\n'
+            f"MODES = {modes!r}\n\n\ndef draw():\n    fig, ax = ps.new_figure()\n"
+            '    ax.plot([0, 1], [0, 1], color=ps.ColorRegistry().color("Li"))\n    ax.set_xlabel("x")\n'
+            '    ax.set_ylabel("y")\n    return fig\n\n\nps.save_modes(draw, HERE.name, HERE, MODES, axis=AXIS)\n',
+            encoding="utf-8")
+        (f / "README.md").write_text("where the data came from")
+        (f / "data" / "x.dat").write_text("1 2")
+        (f / "output" / "checks.txt").write_text("PASS")
+        for m in modes:
+            for x in (".png", ".pdf", ".tif"):
+                (f / "output" / f"{f.name}_{m}{x}").write_text(f"{num}{m}{x}")
+            shutil.copy2(f / "output" / f"{f.name}_{m}.png", old / "_preview")
+    (old / "001_Li6PS5Cl_bulk_total_DOS" / "archive" / "plot_2026-10-03.py").write_text("old plot")
+    before = sorted(p.name for p in proj.rglob("*") if p.is_file())
 
-    def draw():
-        fig, ax = ps.new_figure()
-        ax.plot([0, 1], [0, 1], color=ps.ColorRegistry(TMP / "legacy_colors.json").color("Li"))
-        ax.set_xlabel("x"); ax.set_ylabel("y")
-        return fig
-    ps.save_modes(draw, folder.name, folder)
-    assert not [p for p in (folder / "output").iterdir() if p.is_dir()]
-    kept = list((folder / "archive").glob("output_*/normal/007_old_figure_normal.tif"))
-    assert len(kept) == 1 and kept[0].read_bytes() == b"old", kept
+    r = run_py(INIT, proj, "New")                                   # refuses to mix the two layouts
+    assert r.returncode == 2 and "--migrate" in r.stdout, r.stdout
+    r = run_py(INIT, "--migrate", proj, "--dry-run")
+    assert r.returncode == 0 and "would convert 2 figures" in r.stdout, r.stdout + r.stderr
+    assert sorted(p.name for p in proj.rglob("*") if p.is_file()) == before and not (old / "_src").exists()
+    r = run_py(INIT, "--migrate", proj)
+    assert r.returncode == 0, r.stdout + r.stderr
+    dos = "01_Li6PS5Cl_bulk_total_DOS"
+    assert tops(old) == sorted(["02_MSD.png", "02_MSD.pdf", "_src", "_submit"]
+                               + [f"{dos}_{m}{x}" for m in ("normal", "soft") for x in (".png", ".pdf")]), tops(old)
+    assert (old / "02_MSD.png").read_text() == "002soft.png"
+    assert tops(old / "_submit") == ["01_Li6PS5Cl_bulk_total_DOS_normal.tif", "01_Li6PS5Cl_bulk_total_DOS_soft.tif",
+                                     "02_MSD.tif"]
+    src = old / "_src"
+    assert tops(src / dos) == ["README.md", "data", "plot.py"]       # the old notes are kept
+    assert (src / "_old" / dos / "archive" / "plot_2026-10-03.py").read_text() == "old plot"
+    assert (src / "_old" / "_style_archive" / "pubstyle_0.9.0.py").exists()
+    assert "Li" in (src / "_style" / "colors.json").read_text() and "AXIS was the old default" in r.stdout
+    assert "--rename" in r.stdout and dos in r.stdout.splitlines()[-1], r.stdout
+    r = run_py(src / "02_MSD" / "plot.py")                           # and the old plot.py still draws
+    assert r.returncode == 0 and (old / "02_MSD.png").stat().st_size > 1000, r.stdout + r.stderr
+    r = run_py(INIT, "--migrate", proj)
+    assert r.returncode == 2 and "nothing to migrate" in r.stdout, r.stdout
+
+
+@test
+def migrate_keeps_the_settings_of_a_structure_figure():
+    """Its old plot.py calls functions that are gone, so it is rewritten on the current template."""
+    figures = TMP / "old_structure" / "figures"
+    (figures / "_style").mkdir(parents=True)
+    (figures / "_style" / "pubstyle.py").write_text('STYLE_VERSION = "0.14.0"\n', encoding="utf-8")
+    for num, molfile in (("001", "None"), ("002", '"a.mol"')):
+        f = figures / f"{num}_Li2S"
+        (f / "output" / "packages").mkdir(parents=True)
+        (f / "plot.py").write_text(
+            f'"""{f.name}"""\nSTRUCTURE_FILE = "CONTCAR"  # in data/\nSMILES = None\nMOLFILE = {molfile}\n'
+            'VIEW = (10.0, 5.0)\nSUPERCELL = (2, 2, 1)\nBONDS = {("Li", "S"): 2.6,\n         ("S", "S"): 2.1}\n'
+            'RADII = {}\nPACKAGES = ("raycast",)\nMODES = ("soft",)\npst.render_all()\n', encoding="utf-8")
+        (f / "output" / f"{f.name}_soft_raycast.png").write_text("chosen picture")
+        (f / "output" / f"{f.name}_soft_packages.txt").write_text("OK raycast")
+    r = run_py(INIT, "--migrate", figures.parent)
+    assert r.returncode == 0 and "converted by hand" in r.stdout, r.stdout + r.stderr
+    assert tops(figures) == ["01_Li2S.png", "02_Li2S.png", "_src"], tops(figures)
+    text = (figures / "_src" / "01_Li2S" / "plot.py").read_text(encoding="utf-8")
+    for line in ('STRUCTURE = "CONTCAR"  #', "VIEW = (10.0, 5.0)  ", "SUPERCELL = (2, 2, 1)\n", '("S", "S"): 2.1}  ',
+                 'MODES = ("soft",)  ', "pst.save("):
+        assert line in text, line
+    compile(text, "plot.py", "exec")
+    assert "__" not in text.split('"""')[1], text[:300]
+    assert "render_all" in (figures / "_src" / "02_Li2S" / "plot.py").read_text(encoding="utf-8")
+    assert "render_all" in (figures / "_src" / "_old" / "01_Li2S" / "plot.py").read_text(encoding="utf-8")
 
 
 @test
 def update_style_replaces_an_old_copy():
     proj = TMP / "e2e"
-    style = proj / "figures" / "_style" / "pubstyle.py"
+    src = proj / "figures" / "_src"
+    style = src / "_style" / "pubstyle.py"
     style.write_text('STYLE_VERSION = "0.7.0"\n', encoding="utf-8")
-    r = run_py(INIT, "--update-style", proj)
+    r = run_py(INIT, "--update-style", proj)                        # the older spelling still works
     assert "UPDATED" in r.stdout, r.stdout
     assert re.search(rf'^STYLE_VERSION = "{re.escape(ps.STYLE_VERSION)}"', style.read_text(encoding="utf-8"), re.M)
-    assert list((proj / "figures" / "_style" / "archive").glob("pubstyle_0.7.0_*.py"))
+    assert (src / "_old" / "_style_0.7.0" / "pubstyle.py").exists()
 
 
 # ---------------------------------------------------------------- principle-level checks
@@ -709,7 +798,7 @@ def spin_orbit_filled_bands_come_from_occupations():
     bands = lambda k: np.array([-6, -5, -3 - 0.3 * np.cos(2 * np.pi * k).sum(), -2, 1.5, 2.5, 4, 5.])  # noqa: E731
     write_eigenval(f, pts, [1 / len(pts)] * len(pts), bands, 8, 4, 4)     # 4 e-, 1 per band
     b = ps.read_bands(f)
-    assert not b.metal and b.nocc == 4, (b.metal, getattr(b, "nocc", None))
+    assert not b.metal and b.nocc == [4], (b.metal, getattr(b, "nocc", None))
     top = bands(pts[0])[3]
     assert abs(b.gap - (1.5 - top)) < 1e-4, b.gap
 
@@ -845,16 +934,30 @@ def old_palette_registry_keeps_its_colors_until_updated():
 
 
 @test
+def a_cathode_electrolyte_carbon_model_gets_nine_distinct_element_colors():
+    reg = fresh_registry()
+    got = {e: reg.color(e) for e in ("Ni", "Co", "Mn", "O", "Li", "P", "S", "Cl", "C")}
+    assert len(set(got.values())) == 9, got
+    assert got["O"] == ps.PREFERRED["O"] and got["Ni"] == ps.ELEMENT_EXTRA["Ni"], got
+    reg = fresh_registry()                                 # an unusual element never takes O's red
+    assert reg.color("La") not in ps.PREFERRED.values() and reg.color("O") == ps.PREFERRED["O"]
+    for i in range(6):
+        reg.color(f"s{i}", "series")
+    raises(RuntimeError, reg.color, "s6", "series", match="All 6 colors")
+
+
+@test
 def init_figure_archives_colors_of_an_old_palette():
     import json
     proj = TMP / "palproj"
-    style = proj / "figures" / "_style"
+    style = proj / "figures" / "_src" / "_style"
     style.mkdir(parents=True)
     (style / "pubstyle.py").write_text('STYLE_VERSION = "0.8.0"\n')
     (style / "colors.json").write_text(json.dumps({"element": {"Li": "#3D6FB6"}}))
-    r = run_py(INIT, "--update-style", proj)
-    assert "NEW PALETTE" in r.stdout, r.stdout
-    assert list((style / "archive").glob("colors_palette1_*.json"))
+    r = run_py(INIT, "--update", proj)
+    assert "NEW PALETTE" in r.stdout, r.stdout + r.stderr
+    kept = proj / "figures" / "_src" / "_old" / "_style_0.8.0" / "colors.json"
+    assert json.loads(kept.read_text()) == {"element": {"Li": "#3D6FB6"}}
     assert json.loads((style / "colors.json").read_text()) == {}
 
 
@@ -1232,20 +1335,19 @@ def helper_functions_validate_their_input():
 
 
 @test
-def init_figure_keeps_the_parts_module_in_the_style_folder():
+def init_figure_keeps_the_helper_modules_in_the_style_folder():
     proj = TMP / "parts_proj"
     proj.mkdir()
     r = run_py(INIT, proj, "Parts_check")
     assert r.returncode == 0, r.stdout + r.stderr
-    style = proj / "figures" / "_style"
-    assert (style / "pubparts.py").exists()
-    r = run_py("-c", "import sys; sys.path.insert(0, sys.argv[1]); import pubparts, pubstyle; print('ok')",
-               style, cwd=style)
+    style = proj / "figures" / "_src" / "_style"
+    r = run_py("-c", "import sys; sys.path.insert(0, sys.argv[1]); "
+               "import pubparts, pubplots, pubscene, pubcompose, pubstyle; print('ok')", style, cwd=style)
     assert "ok" in r.stdout, r.stdout + r.stderr
     (style / "pubparts.py").write_text("# an old copy\n")
-    r = run_py(INIT, "--update-style", proj)
-    assert "UPDATED" in r.stdout and "pubparts.py" in r.stdout, r.stdout
-    assert list((style / "archive").glob("pubparts_*.py"))
+    r = run_py(INIT, "--update", proj)
+    assert "UPDATED" in r.stdout, r.stdout
+    assert list((proj / "figures" / "_src" / "_old").glob("_style_*/pubparts.py"))
     assert "def colorbar" in (style / "pubparts.py").read_text(encoding="utf-8")
 
 
@@ -1254,8 +1356,8 @@ def the_skill_scripts_folder_stays_tidy():
     """Only the skill's own files live there; a stray colors.json or temp file means a
     registry was created in the wrong place."""
     names = sorted(p.name for p in (SKILL / "scripts").iterdir() if p.name != "__pycache__")
-    assert names == ["init_figure.py", "pubdiagram.py", "pubparts.py", "pubstruct.py", "pubstyle.py",
-                     "stormy.typ"], names
+    assert names == ["init_figure.py", "pubcompose.py", "pubdiagram.py", "pubparts.py", "pubplots.py",
+                     "pubscene.py", "pubstruct.py", "pubstyle.py", "stormy.typ"], names
 
 
 # ---------------------------------------------------------------- Multiwfn plane maps
@@ -1327,10 +1429,10 @@ def plane_template_marks_atoms_on_the_plane_and_can_move_the_origin():
     proj.mkdir()
     r = run_py(INIT, proj, "ELF_head", "--plane")
     assert r.returncode == 0, r.stdout + r.stderr
-    folder = proj / "figures" / "001_ELF_head"
+    folder = proj / "figures" / "_src" / "01_ELF_head"
     plot = folder / "plot.py"
-    assert sorted(p.name for p in folder.iterdir()) == ["README.md", "archive", "data", "plot.py"]
-    assert "ELF_head" in plot.read_text(encoding="utf-8") and "__" not in (folder / "README.md").read_text(encoding="utf-8").replace("__init__", "")
+    assert tops(folder) == ["data", "plot.py"]
+    fill_template(plot)
     # missing data: a clear message, no traceback
     r = run_py(plot, cwd=folder)
     assert r.returncode != 0 and "data/plane.txt is missing" in (r.stdout + r.stderr), r.stdout + r.stderr
@@ -1347,10 +1449,9 @@ def plane_template_marks_atoms_on_the_plane_and_can_move_the_origin():
     r = run_py(plot, cwd=folder)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "3 atoms within 0.4" in r.stdout and "Cl4" not in r.stdout.split("\n")[0], r.stdout
-    report = (folder / "output" / "checks.txt").read_text(encoding="utf-8")
-    assert "FAIL" not in report and "colour mode soft" in report, report
+    assert "FAIL" not in r.stdout and "colour mode soft" in r.stdout, r.stdout
     # the vector files keep a dense picture (a 7 x 5 grid is resampled to IMAGE_PX), not matplotlib's ~100 ppi one
-    pdf = (folder / "output" / f"{folder.name}_normal.pdf").read_bytes()
+    pdf = (proj / "figures" / f"{folder.name}_normal.pdf").read_bytes()
     widths = [int(w) for w in re.findall(rb"/Width (\d+)", pdf)]
     assert max(widths) >= 1000, widths
     # origin on an atom: still runs, and a name that is not in the file is refused clearly
@@ -1413,7 +1514,7 @@ def structure_scene_adds_boundary_images_and_bonds_by_rule_or_by_radii():
 
 
 @test
-def structure_template_names_every_picture_with_the_package_suffix():
+def structure_template_compares_packages_then_draws_the_chosen_one():
     try:
         import ase  # noqa: F401
     except ImportError:
@@ -1422,54 +1523,42 @@ def structure_template_names_every_picture_with_the_package_suffix():
     proj.mkdir()
     r = run_py(INIT, proj, "Li2S_cell", "--structure")
     assert r.returncode == 0, r.stdout + r.stderr
-    folder = proj / "figures" / "001_Li2S_cell"
-    assert sorted(p.name for p in folder.iterdir()) == ["README.md", "archive", "data", "plot.py"]
-    assert (proj / "figures" / "_style" / "pubstruct.py").exists()
-    assert "__" not in (folder / "README.md").read_text(encoding="utf-8").replace("__init__", "")
-    r = run_py(folder / "plot.py", cwd=folder)
+    figures = proj / "figures"
+    folder = figures / "_src" / "01_Li2S_cell"
+    plot = folder / "plot.py"
+    assert tops(folder) == ["data", "plot.py"]
+    text = fill_template(plot)
+    r = run_py(plot, cwd=folder)
     assert r.returncode != 0 and "data/structure.cif is missing" in (r.stdout + r.stderr), r.stdout + r.stderr
     _li2s_cif(folder / "data" / "structure.cif")
-    plot = folder / "plot.py"
-    text = plot.read_text(encoding="utf-8")
-    text = text.replace("PACKAGES = None", "PACKAGES = (\"raycast\", \"ase\", \"rdkit\")")       # no network, no Typst
-    text = text.replace("BONDS = None", "BONDS = {(\"Li\", \"S\"): 2.6}")
+    text = text.replace('PACKAGES = ("raycast",) ', 'PACKAGES = ("raycast", "ase", "rdkit") ')     # no network, no Typst
+    text = text.replace("BONDS = None", 'BONDS = {("Li", "S"): 2.6}')
     plot.write_text(text, encoding="utf-8")
     r = run_py(plot, cwd=folder)
     assert r.returncode == 0, r.stdout + r.stderr
-    # output/: one overview per mode to look at; the single pictures in output/packages/
-    out = folder / "output"
-    assert sorted(p.name for p in out.iterdir()) == sorted(
-        ["packages"] + [f"001_Li2S_cell_{m}_{x}" for m in ("normal", "soft")
-                        for x in ("compare.png", "packages.txt")]), sorted(p.name for p in out.iterdir())
+    # the figure root gets one overview per mode; the single pictures stay with the sources
+    assert tops(figures) == ["01_Li2S_cell_normal.png", "01_Li2S_cell_soft.png", "_src"], tops(figures)
+    pk = folder / "packages"
     for mode in ("normal", "soft"):
-        stem = f"001_Li2S_cell_{mode}"
-        assert (out / "packages" / f"{stem}_ase.png").exists() and (out / "packages" / f"{stem}_raycast.png").exists()
-        report = (out / f"{stem}_packages.txt").read_text(encoding="utf-8")
-        assert "EXPERIMENTAL" in report and "OK       raycast" in report and "SKIPPED  rdkit" in report, report
-        assert "overview:" in report, report
-    preview = sorted(p.name for p in (proj / "figures" / "_preview").iterdir())
-    assert preview == ["001_Li2S_cell_normal_compare.png", "001_Li2S_cell_soft_compare.png"], preview
+        assert (pk / f"{mode}_ase.png").exists() and (pk / f"{mode}_raycast.png").exists()
+        report = (pk / f"{mode}_packages.txt").read_text(encoding="utf-8")
+        assert "OK       raycast" in report and "SKIPPED  rdkit" in report and "overview:" in report, report
     import json
-    reg = json.loads((proj / "figures" / "_style" / "colors.json").read_text(encoding="utf-8"))
+    reg = json.loads((figures / "_src" / "_style" / "colors.json").read_text(encoding="utf-8"))
     assert set(reg["element"]) == {"Li", "S"}, reg          # colours come from the project's registry
     from matplotlib.image import imread
-    a = imread(out / "packages" / "001_Li2S_cell_normal_raycast.png")[..., :3]
-    b = imread(out / "packages" / "001_Li2S_cell_soft_raycast.png")[..., :3]
-    sat = lambda im: float((im.max(-1) - im.min(-1)).mean())
+    a, b = (imread(pk / f"{m}_raycast.png")[..., :3] for m in ("normal", "soft"))
+    sat = lambda im: float((im.max(-1) - im.min(-1)).mean())  # noqa: E731
     assert sat(b) < sat(a), (sat(a), sat(b))                # soft mode is less saturated
-    # one package chosen: its pictures straight into output/, no overview, old ones cleared
-    plot.write_text(plot.read_text(encoding="utf-8").replace(
-        'PACKAGES = ("raycast", "ase", "rdkit")', 'PACKAGES = ("raycast",)').replace(
+    # one package and one mode chosen: its picture under the plain name, the comparison cleared
+    plot.write_text(text.replace('PACKAGES = ("raycast", "ase", "rdkit")', 'PACKAGES = ("raycast",)').replace(
         'MODES = ("normal", "soft")', 'MODES = ("soft",)'), encoding="utf-8")
     r = run_py(plot, cwd=folder)
     assert r.returncode == 0, r.stdout + r.stderr
-    names = sorted(p.name for p in out.iterdir())
-    assert names == ["001_Li2S_cell_soft_packages.txt", "001_Li2S_cell_soft_raycast.png"], names
-    assert sorted(p.name for p in (proj / "figures" / "_preview").iterdir()) == ["001_Li2S_cell_soft_raycast.png"]
-    r = run_py(INIT, proj, "Both", "--plane", "--structure")
-    assert r.returncode == 2 and "cannot be combined" in r.stdout, r.stdout
-    r = run_py(INIT, proj, "Both", "--diagram", "--structure")
-    assert r.returncode == 2 and "cannot be combined" in r.stdout, r.stdout
+    assert tops(figures) == ["01_Li2S_cell.png", "_src"] and tops(folder) == ["data", "plot.py"], tops(figures)
+    for pair in (("--plane", "--structure"), ("--diagram", "--structure"), ("--compose", "--scene")):
+        r = run_py(INIT, proj, "Both", *pair)
+        assert r.returncode == 2 and "cannot be combined" in r.stdout, r.stdout
 
 
 @test
@@ -1515,25 +1604,18 @@ def diagram_template_runs_end_to_end():
     proj.mkdir()
     r = run_py(INIT, proj, "Workflow", "--diagram")
     assert r.returncode == 0, r.stdout + r.stderr
-    folder = proj / "figures" / "001_Workflow"
-    # a diagram has no data/: the drawing is diagram.typ
-    assert sorted(p.name for p in folder.iterdir()) == ["README.md", "archive", "diagram.typ", "plot.py"]
-    style = proj / "figures" / "_style"
-    assert (style / "pubdiagram.py").exists() and (style / "stormy.typ").exists()
-    assert "__" not in (folder / "README.md").read_text(encoding="utf-8")
+    figures = proj / "figures"
+    folder = figures / "_src" / "01_Workflow"
+    assert tops(folder) == ["diagram.typ", "plot.py"]                 # no data/: the drawing is diagram.typ
+    fill_template(folder / "plot.py")
     r = run_py(folder / "plot.py", cwd=folder)
-    assert r.returncode == 0, r.stdout + r.stderr
-    out = sorted(p.name for p in (folder / "output").iterdir())
-    assert out == sorted(["checks.txt"] + [f"001_Workflow_{m}{x}" for m in ("normal", "soft")
-                                           for x in (".pdf", ".png")]), out
-    report = (folder / "output" / "checks.txt").read_text(encoding="utf-8")
-    assert "FAIL" not in report and "PASS width" in report and "PASS font" in report, report
-    assert sorted(p.name for p in (proj / "figures" / "_preview").iterdir()) == \
-        ["001_Workflow_normal.png", "001_Workflow_soft.png"]
+    assert r.returncode == 0 and "FAIL" not in r.stdout, r.stdout + r.stderr
+    both = [f"01_Workflow_{m}{x}" for m in ("normal", "soft") for x in (".pdf", ".png")]
+    assert tops(figures) == sorted(both + ["_src"]), tops(figures)
     r = run_py(folder / "plot.py", "--submit", cwd=folder)
     assert r.returncode == 0, r.stdout + r.stderr
     for x in (".svg", ".tif", "_transparent.png"):
-        assert (folder / "output" / f"001_Workflow_normal{x}").exists(), x
+        assert (figures / "_submit" / f"01_Workflow_normal{x}").exists(), x
 
 
 @test
@@ -1541,7 +1623,8 @@ def diagram_checks_catch_math_fonts_tiny_text_and_overwide_layouts():
     if not _have_typst():
         return
     import pubdiagram as pd
-    proj = TMP / "diagram_checks"
+    root = TMP / "diagram_checks"
+    proj = root / "_src"
     (proj / "_style").mkdir(parents=True)
     shutil.copy2(SKILL / "scripts" / "stormy.typ", proj / "_style" / "stormy.typ")
 
@@ -1562,9 +1645,454 @@ def diagram_checks_catch_math_fonts_tiny_text_and_overwide_layouts():
     assert any(c.startswith("FAIL text size") and "below" in c for c in bad), bad
     bad = run("004_wide", "#canvas(..range(8).map(i => step((i, 0), [Long step name])))", width="single")
     assert any(c.startswith("FAIL width") for c in bad), bad
-    # only the diagram without FAIL reaches the gallery
-    assert sorted(p.name for p in (proj / "_preview").iterdir()) == ["001_ok_normal.png"]
+    # only the diagram without FAIL reaches the figure root; the others wait in draft/
+    assert tops(root) == ["001_ok.pdf", "001_ok.png", "_src"], tops(root)
+    assert (proj / "002_math" / "draft" / "checks.txt").exists()
     raises(ValueError, pd.render, proj / "001_ok", "a4", match="width must be")
+
+
+# ---------------------------------------------------------------- spin-polarised VASP
+
+def make_spin_files(out: Path) -> Path:
+    """Toy magnet, 3 up + 1 down electrons: the VBM is a spin-up band, the CBM a spin-down band."""
+    f = make_vasp_files(out)
+    pts, nb = toy_path(), 5
+    up = np.array([-5.0, -3.0, -0.5, 3.5, 5.0])
+    down = np.array([-4.5, 1.2, 2.0, 4.0, 5.5])
+    lines = ["   2   2   1   2", "  0.1E+02 0.1E-09 0.1E-09 0.1E-09 0.5E-15", "  1.0E-04", "  CAR", " toy",
+             f"   4  {len(pts)}  {nb}"]
+    for k in pts:
+        lines += ["", f"  {k[0]:.8E} {k[1]:.8E} {k[2]:.8E}  {1 / len(pts):.8E}"]
+        lines += [f"   {i + 1}   {up[i]:.6f}   {down[i]:.6f}   {float(i < 3):.6f}   {float(i < 1):.6f}" for i in range(nb)]
+    (f / "EIGENVAL").write_text("\n".join(lines) + "\n")
+    n = 400
+    e = np.linspace(-8, 8, n)
+    g = lambda c: np.exp(-((e - c) / 0.2) ** 2) / (0.2 * np.sqrt(np.pi))  # noqa: E731
+    u, d = sum(g(c) for c in up), sum(g(c) for c in down)
+    dl = ["   2   2   1   0", "  1 1 1 1 1", "  1.0", "  1.0", "  CAR", f"  8.0 -8.0 {n} 0.5 1.0"]
+    dl += [f"{x:.4f} {a:.6f} {b:.6f} 0.0 0.0" for x, a, b in zip(e, u, d)]
+    for share in (0.25, 0.75):                              # atom 1 all s, atom 2 all p_y
+        dl.append(f"  8.0 -8.0 {n} 0.5 1.0")
+        for x, a, b in zip(e, u * share, d * share):
+            cols = [0.0] * 18
+            i = 0 if share == 0.25 else 2                   # up and down alternate in DOSCAR
+            cols[i], cols[i + 1] = a, b
+            dl.append(f"{x:.4f} " + " ".join(f"{c:.6f}" for c in cols))
+    (f / "DOSCAR").write_text("\n".join(dl) + "\n")
+    return f
+
+
+@test
+def spin_polarised_vasp_dos_and_bands_use_both_spins_for_the_gap():
+    f = make_spin_files(TMP / "spin")
+    d = ps.read_dos(f, formula_units=1)
+    assert d.nspin == 2 and not d.metal and abs(d.gap - 1.7) < 1e-6 and abs(d.zero_eV + 0.5) < 1e-6, (d.gap, d.zero_eV)
+    occ = d.energy <= 0.6
+    step = d.energy[1] - d.energy[0]
+    assert np.allclose(d.total[:, occ].sum(axis=1) * step, [3, 1], atol=0.02)        # electrons per spin
+    assert np.allclose(d.elements["Cl"], 0.75 * d.total, atol=2e-6) and set(d.orbitals["Cl"]) == {"s", "p", "d"}
+    fig, ax = ps.new_figure()
+    ps.plot_dos(ax, d, fresh_registry())
+    ps.place_legend(ax)
+    lo, hi = ax.get_ylim()
+    assert lo == -hi and hi > 0
+    no_fail(ps.save(fig, "spin_dos", TMP / "out_spin"))
+    assert "Spin-polarised" in ps.dos_summary(d)
+    b = ps.read_bands(f)
+    assert b.nocc == [3, 1] and abs(b.gap - 1.7) < 1e-6 and b.energy.shape[0] == 2, (b.nocc, b.gap)
+    fig, ax = ps.new_figure("tall")
+    ps.plot_bands(ax, b)
+    no_fail(ps.save(fig, "spin_bands", TMP / "out_spin"))
+    assert "3 up / 1 down" in ps.bands_summary(b)
+
+
+# ---------------------------------------------------------------- pubplots: CP2K and Multiwfn
+
+import pubplots as pl  # noqa: E402
+
+HA = pl.HARTREE_EV
+
+
+def write_pdos(folder: Path, style: str, spins=("ALPHA", "BETA"), occ=None, fwhm: float = 0.3) -> Path:
+    """The same made-up levels in the three .pdos layouts CP2K has used: "2025" (one header line,
+    no Total column), "2026" (three header lines, Total) and "curve" (broadened, 2026.2)."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for spin, name in enumerate(spins):
+        # Ha; the highest occupied level is spin up, the lowest empty one spin down
+        levels = np.array([[-0.40, -0.30, -0.12, 0.05, 0.10], [-0.41, -0.31, 0.02, 0.06, 0.11]][spin])
+        nocc = 3 if spin == 0 else 2
+        o = np.array([1.0 if i < nocc else 0.0 for i in range(5)]) if occ is None else np.asarray(occ, float)
+        if len(spins) == 1:
+            o = o * 2
+        hoco = levels[np.where(o > 0)[0].max()]
+        for k, (kind, share) in enumerate((("Ni1", 0.7), ("O", 0.3)), 1):
+            w = np.array([[0.1, 0.0, 0.9], [0.2, 0.8, 0.0]][k - 1]) * share           # s, p, d
+            tag = f"{name}_" if name else ""
+            head = f"# Projected DOS for atomic kind {kind} at iteration step i = 0"
+            two = (f"# E(Fermi) = {-0.05:12.6f} a.u. = {-0.05 * HA:12.6f} eV\n"
+                   f"# E(HOCO)  = {hoco:12.6f} a.u. = {hoco * HA:12.6f} eV\n")
+            if style == "curve":
+                grid = np.arange(-15, 8, 0.01)
+                sg = fwhm / 2.354820045
+                shape = sum(np.exp(-0.5 * ((grid - e * HA) / sg) ** 2) for e in levels) / (sg * np.sqrt(2 * np.pi))
+                rows = "".join(f"{x - hoco * HA:15.8f}" + "".join(f"  {v:20.6f}" for v in (y * share, *(y * w))) + "\n"
+                               for x, y in zip(grid, shape))
+                (folder / f"run-{tag}k{k}_curve-1.pdos").write_text(
+                    head.replace("Projected", "K-point projected") + "\n" + two + "# Energy zero: HOCO\n# Broadening: GAUSSIAN\n"
+                    "# Energy[eV]  total  s  p  d\n" + rows)
+                continue
+            if style == "2025":
+                text = head + f", E(Fermi) = {-0.05:12.6f} a.u.\n#     MO Eigenvalue [a.u.]      Occupation" \
+                    + "".join(f"{c:>18s}" for c in "spd") + "\n"
+            else:
+                text = head + "\n" + two + "#          MO Energy[a.u.]      Occupation" \
+                    + "".join(f"{c:>18s}" for c in ("Total", "s", "p", "d")) + "\n"
+            for i, e in enumerate(levels):
+                cols = ([share] if style == "2026" else []) + list(w)
+                text += f"{i + 1:8d}  {e:16.6f}{o[i]:16.6f}" + "".join(f"  {v:16.8f}" for v in cols) + "\n"
+            (folder / f"run-{tag}k{k}-1.pdos").write_text(text)
+    return folder
+
+
+@test
+def cp2k_pdos_of_every_version_gives_the_same_dos():
+    ref = None
+    for style in ("2025", "2026", "curve"):
+        d = pl.read_cp2k_pdos(write_pdos(TMP / f"pdos_{style}", style), formula_units=2, fwhm=0.3)
+        assert d.nspin == 2 and not d.metal and list(d.elements) == ["Ni", "O"], (style, d.elements.keys())
+        assert abs(d.zero_eV - (-0.12 * HA)) < 1e-4, (style, d.zero_eV)               # highest level of either spin
+        step = d.energy[1] - d.energy[0]
+        cut = d.energy < 2.0                                                            # inside the gap
+        assert np.allclose(d.total[:, cut].sum(axis=1) * step * 2, [3, 2], atol=0.01), style   # electrons per spin
+        grid = np.linspace(-9, 5, 500)
+        y = np.array([np.interp(grid, d.energy, d.orbitals["Ni"]["d"][s]) for s in (0, 1)])
+        ref = y if ref is None else ref
+        assert np.abs(y - ref).max() < 0.02 * ref.max(), (style, np.abs(y - ref).max())
+        assert d.gap is None if style == "curve" else abs(d.gap - 0.14 * HA) < 1e-4, (style, d.gap)
+    d = pl.read_cp2k_pdos(TMP / "pdos_2026", formula_units="cell", by="kind", fwhm=0.3)
+    assert list(d.elements) == ["Ni1", "O"] and d.formula_units is None
+    fig, ax = ps.new_figure()
+    ps.plot_dos(ax, d, fresh_registry())
+    ps.place_legend(ax)
+    assert ax.get_ylabel() == "DOS (states/eV)"
+    no_fail(ps.save(fig, "cp2k", TMP / "out_cp2k"))
+
+
+@test
+def cp2k_pdos_without_spin_counts_two_electrons_and_finds_metals():
+    d = pl.read_cp2k_pdos(write_pdos(TMP / "pdos_ns", "2026", spins=("",)), formula_units=1, fwhm=0.2)
+    step = d.energy[1] - d.energy[0]
+    assert d.nspin == 1 and abs(d.total[0, d.energy < 2].sum() * step - 6) < 0.02     # 3 levels x 2
+    assert abs(d.gap - 0.17 * HA) < 1e-4 and abs(d.emax - 0.22 * HA) < 1e-4, (d.gap, d.emax)
+    fig, ax = ps.new_figure()
+    raises(ValueError, ps.plot_dos, ax, d, fresh_registry(), xlim=(-6, 12), match="no states above")
+    ps.plt.close(fig)
+    m = pl.read_cp2k_pdos(write_pdos(TMP / "pdos_metal", "2026", occ=[1, 1, 0.6, 0.4, 0]), formula_units=1)
+    assert m.metal and abs(m.zero_eV + 0.05 * HA) < 1e-4 and m.gap is None
+    v = pl.read_cp2k_pdos(TMP / "pdos_metal", formula_units=1, zero="vbm")
+    assert not v.metal and abs(v.zero_eV - 0.02 * HA) < 1e-4       # the spin-down level at 0.02 Ha holds 0.6
+
+
+@test
+def cp2k_pdos_stops_on_incomplete_or_mixed_files():
+    f = write_pdos(TMP / "pdos_bad", "2026")
+    raises(ValueError, pl.read_cp2k_pdos, f, match="formula_units")
+    (f / "run-BETA_k2-1.pdos").rename(f / "beta_o.txt")
+    raises(ValueError, pl.read_cp2k_pdos, f, formula_units=1, match="only one spin")
+    (f / "beta_o.txt").rename(f / "run-BETA_k2-1.pdos")
+    shutil.copy2(f / "run-BETA_k2-1.pdos", f / "other-BETA_k2-1.pdos")
+    raises(ValueError, pl.read_cp2k_pdos, f, formula_units=1, match="same kind and spin")
+    assert pl.read_cp2k_pdos(f, formula_units=1, pattern="run-*.pdos").nspin == 2
+    raises(FileNotFoundError, pl.read_cp2k_pdos, TMP, formula_units=1)
+    names = {"Ni1": "Ni", "S_i": "S", "Cl": "Cl", "CL": "Cl", "C1": "C", "O_NCM": "O", "P": "P", "Li2": "Li", "Co": "Co"}
+    assert {k: pl.kind_element(k) for k in names} == names, {k: pl.kind_element(k) for k in names}
+
+
+@test
+def multiwfn_curves_are_read_by_the_number_of_columns():
+    e = np.linspace(-0.4, 0.2, 50)
+    t = np.zeros((50, 13))
+    t[:, 0], t[:, 1], t[:, 2], t[:, 3], t[:, 4] = e, 5.0, np.sin(20 * e), 3.0, 2.0
+    p = TMP / "DOS_curve.txt"
+    np.savetxt(p, t)
+    d = pl.read_multiwfn_dos(p, ["Ni 3d", "S 3p"], unit="a.u.", zero=-0.1)
+    assert np.allclose(d.total, 5 / HA) and np.allclose(d.elements["S 3p"], 2 / HA)      # per a.u. -> per eV
+    assert abs(d.energy[0] + 0.3 * HA) < 1e-6 and d.opdos.shape == (1, 50)
+    fig, ax = ps.new_figure()
+    pl.plot_opdos(ax, d, xlim=(-8, 4))
+    ps.place_legend(ax)
+    no_fail(ps.save(fig, "opdos", TMP / "out_mwfn"))
+    raises(ValueError, pl.read_multiwfn_dos, p, ["Ni 3d"], match="2 fragments but only 1")
+    np.savetxt(p, t[:, :12])
+    assert pl.read_multiwfn_dos(p, ["a", "b", "c"]).opdos is None
+    np.savetxt(p, t[:, :3])
+    raises(ValueError, pl.read_multiwfn_dos, p, [], match="3 columns")
+
+
+# ---------------------------------------------------------------- pubplots: numbers with known answers
+
+@test
+def msd_gives_back_the_diffusivity_and_calls_the_axis_lag_time():
+    lag = np.geomspace(0.1, 1000, 200)
+    D = 2.5e-6                                                   # cm^2/s = 0.025 Å^2/ps
+    for log in (True, False):
+        fig, ax = ps.new_figure()
+        got = pl.msd(ax, lag, {"800 K": 6 * 0.025 * lag + 0.7}, {"800 K": "#00468B"}, fit=(50, 500), log=log)
+        assert abs(got["800 K"] / D - 1) < 1e-6, got
+        assert ax.get_xlabel().startswith("Lag time")
+        no_fail(ps.save(fig, f"msd_{log}", TMP / "out_msd"))
+    raises(ValueError, pl.msd, ax, lag, {"a": lag[:-1]}, {"a": "k"}, match="lag times")
+
+
+@test
+def arrhenius_gives_the_same_activation_energy_for_D_and_sigma():
+    T = np.array([600., 700, 800, 900, 1000])
+    D = 1e-3 * np.exp(-0.30 / (pl.KB_EV * T))
+    for quantity, y in (("D", D), ("sigma", 40 * D / T * 1e5)):   # Nernst-Einstein: sigma ~ D / T
+        fig, ax = ps.new_figure(top_axis=True)
+        ea, err, est = pl.arrhenius(ax, T, y, quantity=quantity, err=0.1 * y, extrapolate=300)
+        assert abs(ea - 0.30) < 1e-6 and err < 1e-6, (quantity, ea, err)
+        want = 1e-3 * np.exp(-0.30 / (pl.KB_EV * 300)) * (1 if quantity == "D" else 40 / 300 * 1e5)
+        assert abs(est / want - 1) < 1e-6
+        assert ax.get_yscale() == "log"
+        no_fail(ps.save(fig, f"arr_{quantity}", TMP / "out_arr"))
+
+
+@test
+def convergence_ignores_a_lucky_point():
+    x = [300, 400, 500, 600, 700, 800]
+    fig, ax = ps.new_figure()
+    got = pl.convergence(ax, x, [20, 0.3, 6, 0.8, 0.2, 0], 1.0, "CUTOFF (Ry)", r"$|\Delta E|$ (meV/atom)")
+    assert got == 600, got                                        # 400 is inside, but 500 is not
+    no_fail(ps.save(fig, "conv", TMP / "out_conv"))
+    fig, ax = ps.new_figure()
+    assert pl.convergence(ax, x, [20, 9, 6, 5, 4, 0], 1.0, "x", "y") is None
+    ps.plt.close(fig)
+
+
+@test
+def voltages_follow_the_hull():
+    mu = -1.9
+    e = lambda x, v: -v * x + mu * x  # noqa: E731
+    segs, unstable = pl.voltage_profile([0, 0.5, 1], [0, e(0.5, 4.2), e(0.5, 4.2) + e(0.5, 3.6)], mu)
+    assert np.allclose(segs, [(0, 0.5, 4.2), (0.5, 1, 3.6)]) and unstable == {}, segs
+    segs, unstable = pl.voltage_profile([0, 0.5, 0.5, 1], [0, e(0.5, 3.6), 9.0, e(1, 3.9)], mu)
+    assert np.allclose(segs, [(0, 1, 3.9)]) and abs(unstable[0.5] - 0.15) < 1e-9, (segs, unstable)
+    fig, ax = ps.new_figure()
+    pl.plot_voltage(ax, [(0, 0.5, 4.2), (0.5, 1, 3.6)], values=True)
+    no_fail(ps.save(fig, "volt", TMP / "out_volt"))
+
+
+@test
+def eos_fit_returns_the_parameters_it_was_made_from():
+    v0, b, b1 = 40.0, 0.6, 4.6                                    # Å^3, eV/Å^3
+    V = v0 * np.linspace(0.92, 1.08, 9)
+    eta = (v0 / V) ** (2 / 3)
+    E = -7.0 + 9 * v0 * b / 16 * ((eta - 1) ** 3 * b1 + (eta - 1) ** 2 * (6 - 4 * eta))
+    f = pl.fit_eos(V, E)
+    assert abs(f["V0"] - v0) < 1e-6 and abs(f["E0"] + 7) < 1e-9 and f["rms"] < 1e-9, f
+    assert abs(f["B0"] - b * pl.EV_PER_A3_GPA) < 1e-5 and abs(f["B1"] - b1) < 1e-5, f
+    raises(ValueError, pl.fit_eos, V[5:], E[5:], match="five volumes")
+    raises(ValueError, pl.fit_eos, V + 5, -V, match="no energy minimum")
+    fig, ax = ps.new_figure()
+    fits = pl.plot_eos(ax, {"PBE": (V, E)}, {"PBE": "#00468B"}, atoms=4)
+    assert abs(fits["PBE"]["V0"] - 10) < 1e-6
+    no_fail(ps.save(fig, "eos", TMP / "out_eos"))
+
+
+@test
+def parity_never_hides_points_and_reports_the_right_errors():
+    rng = np.random.default_rng(0)
+    ref = rng.normal(0, 1, 2000)
+    pred = ref + 0.05
+    fig, ax = ps.new_figure("square", colorbar=True)
+    out = pl.parity(fig, ax, ref, pred)
+    assert np.allclose(out["all"], 0.05) and ax.get_xlim() == ax.get_ylim()
+    assert "MAE 50.0 meV/Å" in ax.texts[0].get_text(), ax.texts[0].get_text()
+    fig.canvas.draw()
+    box = ax.get_window_extent()
+    assert abs(box.width - box.height) < 1
+    no_fail(ps.save(fig, "parity", TMP / "out_parity"))
+    fig, ax = ps.new_figure("square")
+    el = np.where(np.arange(2000) % 2, "Li", "S")
+    out = pl.parity(fig, ax, ref, np.where(el == "Li", ref, ref + 0.1), species=el, reg=fresh_registry())
+    assert abs(out["Li"][0]) < 1e-12 and abs(out["S"][0] - 0.1) < 1e-9, out
+    raises(ValueError, pl.parity, fig, ax, ref, pred, limits=(-1, 1), match="hide points")
+    raises(ValueError, pl.parity, fig, ax, [1, np.nan], [1, 2], match="NaN")
+    ps.plt.close(fig)
+
+
+@test
+def read_parity_matches_frames_and_removes_only_the_composition():
+    try:
+        from ase import Atoms
+        from ase.io import write
+    except ImportError:
+        return
+    rng = np.random.default_rng(2)
+    frames = []
+    for n in (1, 2, 3, 4, 2):
+        a = Atoms(["Li"] * n + ["Cl"], positions=rng.uniform(0, 5, (n + 1, 3)))
+        a.arrays["dft_forces"] = rng.normal(size=(n + 1, 3))
+        a.arrays["ml_forces"] = a.arrays["dft_forces"] + 0.1
+        a.info["dft_energy"] = -2.0 * n - 5.0 + rng.normal(0, 0.05)
+        a.info["ml_energy"] = a.info["dft_energy"] + 0.02 * (n + 1)
+        frames.append(a)
+    f = TMP / "both.xyz"
+    write(str(f), frames, format="extxyz")
+    ref, pred, el = pl.read_parity(f, quantity="forces", ref_key="dft_forces", pred_key="ml_forces")
+    assert len(ref) == 3 * sum(len(a) for a in frames) == len(el) and np.allclose(pred - ref, 0.1, atol=1e-6)
+    ref, pred, el = pl.read_parity(f, quantity="energy", ref_key="dft_energy", pred_key="ml_energy")
+    assert np.allclose(pred - ref, 0.02, atol=1e-6) and np.abs(ref).max() < 0.1 and el is None, (ref, pred)
+    raises(ValueError, pl.read_parity, f, quantity="forces", match="pred_key")
+    raises(KeyError, pl.read_parity, f, quantity="forces", ref_key="nope", pred_key="ml_forces")
+    write(str(TMP / "short.xyz"), frames[:-1], format="extxyz")
+    raises(ValueError, pl.read_parity, f, TMP / "short.xyz", ref_key="dft_forces", pred_key="ml_forces", match="frames")
+
+
+@test
+def touching_tick_numbers_are_caught():
+    fig, ax = ps.new_figure()
+    ax.plot([0, 1], [0, 1], color="#00468B")
+    ax.set_xlabel("x"); ax.set_ylabel("y")
+    ax.set_xticks(np.linspace(0, 1, 30), [f"{v:.3f}" for v in np.linspace(0, 1, 30)])
+    assert any(c.startswith("FAIL ticks") for c in ps.check_figure(fig))
+    ps.plt.close(fig)
+
+
+# ---------------------------------------------------------------- polyhedra and schematics
+
+@test
+def polyhedra_are_complete_at_the_cell_faces():
+    try:
+        from ase.io import write
+        from ase.spacegroup import crystal
+    except ImportError:
+        return
+    import pubstruct as pst
+    cif = TMP / "lpsc.cif"
+    write(str(cif), crystal(["P", "S", "S", "Cl"], spacegroup=216, cellpar=[9.86] * 3 + [90] * 3,
+                            basis=[(0, 0, .5), (.1195, -.1195, .6195), (.25, .25, .25), (0, 0, 0)]))
+    col = {"P": "#925E9F", "S": "#FDAF91", "Cl": "#42B540"}
+    s = pst.make_scene(cif, col, polyhedra={("P", "S"): 2.4}, bonds={})
+    sym = np.array(s.atoms.get_chemical_symbols())
+    assert len(s.polyhedra) == (sym == "P").sum() == 13, len(s.polyhedra)       # 12 edge middles + centre
+    drawn = s.atoms.positions[sym == "S"]
+    for centre, corners in s.polyhedra:
+        assert centre == "P" and len(corners) == 4
+        assert all(np.linalg.norm(drawn - c, axis=1).min() < 1e-3 for c in corners)     # every corner has its atom
+    assert "P-S coordination within 2.4 Å: 4" in s.note, s.note
+    raises(ValueError, pst.make_scene, cif, col, polyhedra={("P", "S"): 1.0}, match="4 or more")
+    hidden = pst.make_scene(cif, col, polyhedra={("P", "S"): 2.4}, bonds={}, hide=("Cl",))
+    assert "Cl" not in hidden.atoms.get_chemical_symbols()
+
+
+@test
+def scene_parts_pass_the_checks_and_reject_nothing_silently():
+    import pubscene as sc
+    s = sc.Scene(6, 4, "LPSC")
+    p = s.particle(1.5, 2, 1.2, "NCM", layers=10)
+    assert abs(np.hypot(*(np.array(p.at(0)) - (1.5, 2))) - 1.2) < 0.2 and p.at(0, 0.5)[0] > p.at(0)[0]
+    s.interphase(p, 0.2, "CEI", span=(-40, 60))
+    s.interphase(p, 0.1, "SEI")                                   # full ring
+    chain = s.carbon([(3, 3.2), (7, 3.4)], touch=p)               # runs off the canvas on purpose
+    s.path(s.beside(chain, -0.3), "electron")
+    s.path([(5, 1), (3, 1.5)], "ion", blocked=True)
+    s.ion(5.2, 1)
+    s.callout("Carbon", chain[4], (4, 3.8))
+    no_fail(ps.save(s.fig, "scene", TMP / "out_scene"))
+    s = sc.Scene(4, 3)
+    s.label(3.95, 1.5, "cut off here")
+    assert any(c.startswith("FAIL layout") for c in ps.check_figure(s.fig))
+    ps.plt.close(s.fig)
+
+
+# ---------------------------------------------------------------- composites
+
+@test
+def composite_cells_follow_the_letters():
+    import pubcompose as pc
+    where, h = pc.cells(["aab", "ccb"], 17.4, [5, 6])
+    assert h == 11 and abs(where["b"][3] - 11) < 1e-9 and abs(where["a"][2] - (11.6 - pc.GUTTER_CM / 2)) < 1e-9, where
+    assert abs(where["a"][1] - (6 + pc.GUTTER_CM / 2)) < 1e-9 and where["c"][1] == 0
+    raises(ValueError, pc.cells, ["ab", "ba"], 10, None, match="not a rectangle")
+    raises(ValueError, pc.cells, ["ab", "a"], 10, None, match="same number")
+    raises(ValueError, pc.cells, ["ab"], 10, [3, 4], match="heights")
+    assert set(pc.cells(["a.", "bb"], 10, 5)[0]) == {"a", "b"}
+
+
+@test
+def composite_redraws_figures_at_full_text_size_and_checks_pictures():
+    from PIL import Image
+    proj = TMP / "compose"
+    proj.mkdir()
+    for n in ("Curve_one", "Curve_two"):
+        assert run_py(INIT, proj, n).returncode == 0
+    r = run_py(INIT, proj, "Fig1", "--compose")
+    assert r.returncode == 0, r.stdout + r.stderr
+    figures = proj / "figures"
+    src = figures / "_src"
+    t = np.linspace(0, 10, 50)
+    for n in ("01_Curve_one", "02_Curve_two"):
+        np.savetxt(src / n / "data" / "data.dat", np.column_stack([t, t ** 0.5]))
+        fill_template(src / n / "plot.py", DATA_FILE="data.dat", SERIES="Li", X_LABEL="Time (ps)", Y_LABEL="Signal (a.u.)")
+    fig1 = src / "Fig1"
+    s = fill_template(fig1 / "plot.py")
+    s = re.sub(r"PANELS = \{.*?\n\}", 'PANELS = {"a": "Curve_one", "b": "02_Curve_two", "c": "photo.png"}', s, flags=re.S)
+    s = re.sub(r"LAYOUT = \[.*?\]", 'LAYOUT = ["ab", "cc"]', s, flags=re.S)
+    (fig1 / "plot.py").write_text(s, encoding="utf-8")
+    r = run_py(fig1 / "plot.py")
+    assert r.returncode != 0 and "data/photo.png is missing" in r.stderr + r.stdout and "Traceback" not in r.stderr, r.stderr
+    rng = np.random.default_rng(0)
+    pic = np.full((900, 1600, 3), 255, np.uint8)
+    pic[100:800, 200:1400] = rng.integers(0, 255, (700, 1200, 3))
+    Image.fromarray(pic).save(fig1 / "data" / "photo.png")
+    r = run_py(fig1 / "plot.py")
+    assert r.returncode == 0 and "NOT finished" not in r.stdout, r.stdout + r.stderr
+    assert tops(figures) == sorted([f"Fig1_{m}{x}" for m in ("normal", "soft") for x in (".pdf", ".png")] + ["_src"]), \
+        tops(figures)                                               # the panels themselves are not saved by this
+    w, h = Image.open(figures / "Fig1_normal.png").size
+    assert abs(w / 600 * 2.54 - 17.4) < 0.02, w
+    # a picture that is too small, and a cell that is too small
+    Image.fromarray(pic[::6, ::6]).save(fig1 / "data" / "photo.png")
+    r = run_py(fig1 / "plot.py")
+    assert "FAIL picture c" in r.stdout and "NOT finished" in r.stdout, r.stdout + r.stderr
+    (fig1 / "plot.py").write_text(s.replace('["ab", "cc"]', '["abccccccc"]'), encoding="utf-8")
+    r = run_py(fig1 / "plot.py")
+    assert r.returncode != 0 and "too small for this panel" in r.stderr, r.stderr
+    # renaming a panel's figure keeps the composite working
+    assert run_py(INIT, "--rename", proj, "Curve_one", "First").returncode == 0
+    assert '"First"' in (fig1 / "plot.py").read_text(encoding="utf-8")
+
+
+@test
+def composite_text_keeps_its_size_and_a_spilling_panel_fails():
+    import pubcompose as pc
+    folder = TMP / "spill" / "_src"
+    (folder / "_style").mkdir(parents=True)
+    body = ("import sys\nsys.path.insert(0, {scripts!r})\nimport pubstyle as ps\n\n\ndef draw():\n    fig, ax = ps.new_figure()\n"
+            "    ax.plot([0, 1], [0, 1], color='#00468B')\n    ax.set_xlabel('x')\n    ax.set_ylabel({label!r})\n    return fig\n\n\n"
+            "ps.save_modes(draw, 'x', '.')\n")
+    for n, label in (("01_good", "y (eV)"), ("02_bad", "a very long axis title that cannot fit into a small cell of the page (eV)")):
+        (folder / n).mkdir()
+        (folder / n / "plot.py").write_text(body.format(scripts=str(SKILL / "scripts"), label=label))
+    (folder / "Fig2").mkdir()
+    seen = {}
+    real = ps.check_figure
+
+    def spy(fig):
+        seen["sizes"] = sorted({t.get_fontsize() for ax in fig.axes for t in
+                                [ax.xaxis.label, ax.yaxis.label, *ax.get_xticklabels()]})
+        return real(fig)
+    ps.check_figure = spy
+    try:
+        res = pc.compose(folder / "Fig2", {"a": "good", "b": "bad"}, ["ab"], width=10, rows=4.0, modes=("normal",))
+    finally:
+        ps.check_figure = real
+    assert seen["sizes"] == [ps.TICK_PT, ps.LABEL_PT], seen
+    fails = [c for c in res["normal"] if c.startswith("FAIL")]
+    assert any("panel b" in c for c in fails) and not any("panel a" in c for c in fails), fails
+    assert ps._STATE["host"] is None and ps._STATE["capture"] is None
 
 
 # ---------------------------------------------------------------- no personal leftovers
