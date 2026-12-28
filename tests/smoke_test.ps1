@@ -77,8 +77,8 @@ try {
     # 6. the installed skill works: new figure folder + all demo figure types
     $skill = P @($P1, ".agents", "skills", "plotting")
     & $Py (P @($skill, "scripts", "init_figure.py")) $P1 "Test_figure" | Out-Null
-    if (-not (Test-Path (P @($P1, "figures", "001_Test_figure", "plot.py")))) { Fail "init_figure" }
-    if (-not (Test-Path (P @($P1, "figures", "001_Test_figure", "data")))) { Fail "init_figure: no data folder" }
+    if (-not (Test-Path (P @($P1, "figures", "_src", "01_Test_figure", "plot.py")))) { Fail "init_figure" }
+    if (-not (Test-Path (P @($P1, "figures", "_src", "01_Test_figure", "data")))) { Fail "init_figure: no data folder" }
     $demo = P @($Tmp, "demo")
     $log = & $Py (P @($skill, "examples", "demo_all_types.py")) $demo 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) { Write-Host $log; Fail "demo_all_types" }
@@ -104,14 +104,32 @@ try {
     if (Test-Path (P @($skill, "scripts", "colors.json"))) { Fail "a demo wrote colors.json into the skill" }
     Ok "init_figure, thirteen demo figures and every demo part in both colour modes"
 
+    # 6a. the newer figure types, and a whole project that ends in a composite figure
+    $nlog = & $Py (P @($skill, "examples", "demo_new_types.py")) (P @($Tmp, "demo_new")) 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) { Write-Host $nlog; Fail "demo_new_types" }
+    if ($nlog -match "FAIL") { Write-Host $nlog; Fail "a new figure type failed its checks" }
+    Ok "MSD, parity, DOS from CP2K and Multiwfn, voltage, EOS and schematics"
+    & $Py -c "import ase, scipy" 2>$null
+    if ($LASTEXITCODE -eq 0) {
+        $dproj = P @($Tmp, "demo_project")
+        $jlog = & $Py (P @($skill, "examples", "demo_project.py")) $dproj 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0) { Write-Host $jlog; Fail "demo_project" }
+        if ($jlog -match "FAIL") { Write-Host $jlog; Fail "a figure of the demo project failed its checks" }
+        foreach ($f in @("Fig1_normal.png", "Fig1_soft.pdf", "01_LPSC_structure_soft.png")) {
+            if (-not (Test-Path (P @($dproj, "figures", $f)))) { Fail "demo project: $f is missing" }
+        }
+        Ok "a project with six figures and a composite of them"
+    } else {
+        Write-Host "SKIP: demo project (pip install ase scipy to test it)"
+    }
+
     # 6b. diagrams (Typst + fletcher), when the typst package is installed
     & $Py -c "import typst" 2>$null
     if ($LASTEXITCODE -eq 0) {
         $dia = P @($Tmp, "demo_dia")
         $dlog = & $Py (P @($skill, "examples", "demo_diagrams.py")) $dia 2>&1 | Out-String
         if ($LASTEXITCODE -ne 0) { Write-Host $dlog; Fail "demo_diagrams" }
-        $npng = (Get-ChildItem -LiteralPath (P @($dia, "diagrams")) -Recurse -Filter "*.png" |
-                 Where-Object { $_.Directory.Name -eq "output" }).Count
+        $npng = (Get-ChildItem -LiteralPath (P @($dia, "diagrams")) -Filter "*.png").Count
         if ($npng -ne 6) { Fail "expected 3 diagrams x 2 modes" }
         Ok "the three example diagrams"
     } else {
@@ -119,13 +137,13 @@ try {
     }
 
     # 7. an outdated project style copy is replaced and archived
-    $styleFile = P @($P1, "figures", "_style", "pubstyle.py")
+    $styleFile = P @($P1, "figures", "_src", "_style", "pubstyle.py")
     Set-Content -LiteralPath $styleFile -Value "# old copy without STYLE_VERSION"
-    $out = & $Py (P @($skill, "scripts", "init_figure.py")) "--update-style" $P1 | Out-String
+    $out = & $Py (P @($skill, "scripts", "init_figure.py")) "--update" $P1 | Out-String
     if ($out -notmatch "UPDATED") { Fail "update-style" }
     if ((Get-Content -Raw $styleFile) -notmatch "(?m)^STYLE_VERSION") { Fail "update-style: not replaced" }
-    if (-not (Get-ChildItem (P @($P1, "figures", "_style", "archive")) -Filter "pubstyle_unversioned_*.py")) { Fail "update-style: no archive" }
-    Ok "--update-style replaces and archives an old style copy"
+    if (-not (Get-ChildItem (P @($P1, "figures", "_src", "_old")) -Recurse -Filter "pubstyle.py")) { Fail "update: old copy not kept" }
+    Ok "--update replaces an old style copy and keeps it"
 
     # 8. reading VASP files, the style checker, edge cases, SVG fonts, init_figure and the template
     $pylog = & $Py (P @($Repo, "tests", "test_pubstyle.py")) 2>&1 | Out-String
