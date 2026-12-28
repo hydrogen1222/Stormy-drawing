@@ -52,17 +52,28 @@ SIGN_COLORS = {"+": "#A8322A", "-": "#2D4F8F"}
 
 # ---------------------------------------------------------------- canvas and drawing helpers
 
-def new_part(width_cm: float, height_cm: float):
+def new_part(width_cm: float, height_cm: float, own_canvas: bool = False):
     """Empty transparent canvas of exactly width x height cm. Returns (fig, ax); ax
-    uses cm as its units, origin bottom left, nothing is drawn but what you add."""
+    uses cm as its units, origin bottom left, nothing is drawn but what you add. In a
+    composite the part sits at its real size in the middle of its cell."""
     if not (0.3 <= width_cm <= 30 and 0.3 <= height_cm <= 30):
         raise ValueError(f"part size {width_cm} x {height_cm} cm is outside 0.3 to 30 cm; "
                          "check that you passed cm, not pixels or Angstrom")
     if ps._STATE["font"] is None:
         ps.apply()
-    fig = plt.figure(figsize=(width_cm * CM, height_cm * CM))
-    fig.patch.set_alpha(0)
-    ax = fig.add_axes((0, 0, 1, 1))
+    host = None if own_canvas else ps._STATE["host"]
+    if host:                               # panel of a composite: real size, centred in its cell
+        if width_cm > host["w"] + 0.01 or height_cm > host["h"] + 0.01:
+            raise ValueError(f"this part is {width_cm:.1f} x {height_cm:.1f} cm, its cell only "
+                             f"{host['w']:.1f} x {host['h']:.1f} cm; give it a larger cell")
+        fig, W, H = host["fig"], host["W"], host["H"]
+        x0 = host["x"] + (host["w"] - width_cm) / 2
+        y0 = host["y"] + (host["h"] - height_cm) / 2
+        ax = fig.add_axes((x0 / W, y0 / H, width_cm / W, height_cm / H))
+    else:
+        fig = plt.figure(figsize=(width_cm * CM, height_cm * CM))
+        fig.patch.set_alpha(0)
+        ax = fig.add_axes((0, 0, 1, 1))
     ax.set_xlim(0, width_cm)
     ax.set_ylim(0, height_cm)
     ax.axis("off")
@@ -266,7 +277,7 @@ def colorbar(vmin: float, vmax: float, title: str, cmap="turbo", orientation: st
 
     def build(canvas_w, canvas_h, x0, y0):
         """x0, y0: lower-left corner of the bar on the canvas (cm)."""
-        fig, _ = new_part(canvas_w, canvas_h)
+        fig, _ = new_part(canvas_w, canvas_h, own_canvas=True)
         fig.delaxes(fig.axes[0])
         bw, bh = (thickness_cm, length_cm) if orientation == "vertical" else (length_cm, thickness_cm)
         cax = fig.add_axes((x0 / canvas_w, y0 / canvas_h, bw / canvas_w, bh / canvas_h))
@@ -278,7 +289,7 @@ def colorbar(vmin: float, vmax: float, title: str, cmap="turbo", orientation: st
         _, axis_lw, axis_color = ps.current_axis()          # same frame as the figures (axis style)
         cb.outline.set_linewidth(axis_lw)
         cb.outline.set_edgecolor(axis_color)
-        cb.ax.tick_params(direction="out", width=axis_lw, length=ps.MAJOR_LEN, color=axis_color)
+        cb.ax.tick_params(direction="out", width=axis_lw, length=ps.tick_lengths(axis_lw)[0], color=axis_color)
         cb.ax.minorticks_off()
         fig._pubstyle_part_name = "colorbar"
         return fig, cax
@@ -427,7 +438,7 @@ def nci_colorbar(method: str = "iri", vmin: float | None = None, vmax: float | N
         fig._pubstyle_part_name = "nci_colorbar"
         ax.imshow(np.linspace(0, 1, 512)[None, :], cmap=VMD_BGR, aspect="auto",
                   extent=(x0, x0 + L, y0, y0 + T), interpolation="bilinear", zorder=1)
-        ax.add_patch(Rectangle((x0, y0), L, T, fill=False, ec=INK, lw=ps.FRAME_LW, zorder=2,
+        ax.add_patch(Rectangle((x0, y0), L, T, fill=False, ec=INK, lw=ps.DATA_LW, zorder=2,
                                clip_on=False))
         ym = y0 + T / 2
         texts = [label(ax, x0 - gap, ym, fmt(vmin), ha="right"),

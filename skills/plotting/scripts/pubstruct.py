@@ -1,25 +1,21 @@
 #!/usr/bin/env python3
-"""EXPERIMENTAL: draw one structure with every drawing package that is available, so the
-user can look at the results side by side and pick the one that looks best.
-
-Used by the plot.py that `init_figure.py <project> <name> --structure` creates; the project
-gets its own copy next to pubstyle.py (figures/_style/pubstruct.py). Needs ase and numpy;
-every other package is optional and is skipped, with the reason, when it is missing.
+"""Structure figures for the `plotting` skill: crystals and molecules as balls, bonds and
+half-transparent coordination polyhedra, colours from the project's registry.
 
     import pubstruct as pst
-    rows = pst.render_all("data/structure.cif", "output", "003_Li2S_cell_normal",
-                          colors={"Li": "#00468B", "S": "#FDAF91"})
+    pst.save(HERE, "structure.cif", polyhedra={("P", "S"): 2.4}, view=(25, 15))
 
-Every picture is written as  <name>_<package>.<ext>  (the package name is the suffix, so
-pictures of the same structure never overwrite each other). When several packages are
-drawn, the pictures go to <out_dir>/packages/ and ONE labelled overview,
-<out_dir>/<name>_compare.png, puts them side by side: the user looks at that one file to
-choose. <out_dir>/<name>_packages.txt lists for each package: OK / SKIPPED (why) /
-FAILED (why), and its version. Once a single package is chosen, its pictures go
-straight into <out_dir>.
+The built-in renderer `raycast` needs only numpy, ase and scipy: orthographic view, shaded balls,
+cell frame, polyhedra completed across the cell faces. With packages=None (and no polyhedra)
+the same structure is drawn with every drawing package that is installed, and ONE overview
+puts the pictures side by side, so the user can pick the best-looking one.
+
+Files, like every other figure: figures/<name>[_<mode>].png. In the comparison the overview is
+that picture; the single ones are in _src/<name>/packages/<mode>_<package>.png, with
+packages.txt saying which ran and why others were skipped.
 
 Packages (tag = file suffix):
-  raycast       own numpy ray-caster, orthographic, nothing to install       crystal, molecule
+  raycast       own numpy ray-caster, orthographic; the only one with polyhedra   crystal, molecule
   ase           ase.io.write png (plain flat discs, the baseline)           crystal, molecule
   povray        ase + the POV-Ray program (ray-traced)                       crystal, molecule
   ovito         ovito Python module, Tachyon renderer (needs a Vulkan driver) crystal, molecule
@@ -45,7 +41,7 @@ from pathlib import Path
 
 import numpy as np
 
-STRUCT_VERSION = "0.2.0"   # 0.2.0: packages/ subfolder and one _compare.png overview
+STRUCT_VERSION = "1.0.0"   # 1.0.0: polyhedra, flat layout (save); 0.2.0: overview of all packages
 
 ALL_PACKAGES = ("raycast", "ase", "povray", "ovito", "jmol", "materia", "rdkit", "typed-smiles")
 WIDTH_CM = 8.0            # same width as the standard canvas of pubstyle
@@ -83,6 +79,8 @@ class Scene:
     molfile: str | None
     px: int = round(WIDTH_CM / 2.54 * DPI)
     note: str = ""
+    polyhedra: list = field(default_factory=list)   # [(centre element, (n, 3) corner positions)]
+    cell_frame: bool = True
 
 
 def _hex_rgb(h: str) -> tuple[float, float, float]:
@@ -168,6 +166,49 @@ def auto_bonds(atoms, rules, periodic: bool = False, factor: float = BOND_FACTOR
     return pairs
 
 
+def find_polyhedra(unit, shown, rules: dict):
+    """Coordination polyhedra {(centre, ligand): cutoff in Å} of a structure.
+
+    unit = the periodic ase.Atoms, shown = the atoms that are drawn (boundary images included).
+    Corners are looked up in the periodic crystal, so a polyhedron at a cell face is complete;
+    corner atoms that are not drawn yet are returned too. Returns (polyhedra, extra atoms as
+    [(symbol, position)], {rule: sorted coordination numbers})."""
+    from ase.neighborlist import primitive_neighbor_list
+    cell = np.asarray(unit.cell)
+    sym, pos = np.array(unit.get_chemical_symbols()), unit.get_positions()
+    have = shown.get_positions()
+    ssym, frac = shown.get_chemical_symbols(), None
+    periodic = bool(unit.pbc.any())
+    inv = np.linalg.inv(cell) if periodic else None
+    polys, extra, numbers = [], [], {}
+    for (centre, ligand), cutoff in rules.items():
+        i, j, D = primitive_neighbor_list("ijD", unit.pbc, cell, pos, float(cutoff))
+        ok = (sym[i] == centre) & (sym[j] == ligand)
+        i, D = i[ok], D[ok]
+        for a in np.where(sym == centre)[0]:
+            vec = D[i == a]
+            numbers.setdefault((centre, ligand), set()).add(len(vec))
+            if len(vec) < 4:
+                continue
+            for k, p in enumerate(have):              # every drawn copy of this atom gets its polyhedron
+                if ssym[k] != centre:
+                    continue
+                d = p - pos[a]
+                if periodic:
+                    f = d @ inv
+                    if np.abs(f - np.round(f)).max() > 1e-3:
+                        continue
+                elif np.abs(d).max() > 1e-3:
+                    continue
+                corners = p + vec
+                polys.append((centre, corners))
+                for c in corners:
+                    known = np.vstack([have] + [np.array([q for _, q in extra])] if extra else [have])
+                    if np.linalg.norm(known - c, axis=1).min() > 0.05:
+                        extra.append((ligand, c))
+    return polys, extra, {r: sorted(n) for r, n in numbers.items()}
+
+
 def default_radii(elements, scale=DEFAULT_RADIUS_SCALE, overrides=None):
     from ase.data import atomic_numbers, covalent_radii
     out = {e: scale * float(covalent_radii[atomic_numbers[e]]) for e in elements}
@@ -181,15 +222,31 @@ def elements_of(path: str | Path | None, smiles: str | None = None, molfile: str
 
 
 def make_scene(path, colors, *, smiles=None, molfile=None, radii=None, bonds=None,
-               supercell=(1, 1, 1), view=(25.0, 15.0), px=None) -> Scene:
+               supercell=(1, 1, 1), view=(25.0, 15.0), px=None, polyhedra=None, hide=(),
+               cell_frame=True) -> Scene:
     atoms, note = read_structure(path, smiles, molfile)
     periodic = bool(atoms.pbc.any() and atoms.cell.volume > 1e-6)
+    if not periodic:
+        atoms.set_pbc(False)
     if periodic:
         if tuple(supercell) != (1, 1, 1):
             atoms = atoms.repeat(tuple(supercell))
+        unit = atoms
         atoms = expand_boundary(atoms)
     else:
-        atoms.set_pbc(False)
+        unit = atoms
+    polys = []
+    if polyhedra:
+        polys, extra, cn = find_polyhedra(unit, atoms, polyhedra)
+        for sy, p in extra:
+            atoms.append(sy)
+            atoms.positions[-1] = p
+        for (c, l), n in cn.items():
+            note += f"{'; ' if note else ''}{c}-{l} coordination within {polyhedra[(c, l)]:g} Å: {', '.join(map(str, n))}"
+        if not polys:
+            raise ValueError(f"no atom has 4 or more neighbours within the polyhedra cutoffs {polyhedra} ({note})")
+    if hide:
+        del atoms[[k for k, e in enumerate(atoms.get_chemical_symbols()) if e in hide]]
     elems = sorted(set(atoms.get_chemical_symbols()), key=atoms.get_chemical_symbols().index)
     missing = [e for e in elems if e not in colors]
     if missing:
@@ -198,7 +255,8 @@ def make_scene(path, colors, *, smiles=None, molfile=None, radii=None, bonds=Non
     rules = [(a, b, c) for (a, b), c in bonds.items()] if bonds else []
     s = Scene(atoms=atoms, periodic=periodic, colors={e: colors[e] for e in elems},
               radii=default_radii(elems, overrides=radii), bonds=auto_bonds(atoms, bonds, periodic),
-              rules=rules, view=tuple(view), smiles=smiles, molfile=molfile, note=note)
+              rules=rules, view=tuple(view), smiles=smiles, molfile=molfile, note=note,
+              polyhedra=polys, cell_frame=cell_frame)
     if px:
         s.px = int(px)
     return s
@@ -245,7 +303,7 @@ def _r_raycast(s: Scene, stem: Path):
         m = 0.5 * (pos[i] + pos[j])
         prims.append(("c", pos[i], m, BOND_R, np.array(_hex_rgb(s.colors[sym[i]]))))
         prims.append(("c", pos[j], m, BOND_R, np.array(_hex_rgb(s.colors[sym[j]]))))
-    if s.periodic:
+    if s.periodic and s.cell_frame:
         c = np.asarray(a.cell)
         corner = {k: sum(k[i] * c[i] for i in range(3)) for k in itertools.product([0, 1], repeat=3)}
         for k1, k2 in itertools.combinations(corner, 2):
@@ -254,7 +312,7 @@ def _r_raycast(s: Scene, stem: Path):
 
     ss = 2
     x0, x1, y0, y1 = _extent(s)
-    if s.periodic:                        # the cell frame belongs to the picture too
+    if s.periodic and s.cell_frame:       # the cell frame belongs to the picture too
         cc = np.array([sum(k[i] * np.asarray(a.cell)[i] for i in range(3)) for k in itertools.product([0, 1], repeat=3)])
         x0, x1 = min(x0, cc[:, 0].min()), max(x1, cc[:, 0].max())
         y0, y1 = min(y0, cc[:, 1].min()), max(y1, cc[:, 1].max())
@@ -335,12 +393,79 @@ def _r_raycast(s: Scene, stem: Path):
     if hit.any():                         # distant atoms fade slightly toward white
         t_n = np.where(hit, (depth - depth[hit].min()) / (np.ptp(depth[hit]) + 1e-9), 0)[..., None]
         img = img * (1 - 0.14 * t_n) + 0.14 * t_n
-    img = np.where(hit[..., None], np.clip(img, 0, 1), 1.0)
+    img = np.where(hit[..., None], np.clip(img, 0, 1), 1.0).astype(np.float32)
+    if s.polyhedra:
+        _blend_polyhedra(img, depth, [(e, c @ R.T) for e, c in s.polyhedra], s.colors, px_of, scale, key)
     img = img.reshape(h_px, ss, w_px, ss, 3).mean(axis=(1, 3))
     from matplotlib.image import imsave
     out = stem.with_name(stem.name + "_raycast.png")
     imsave(out, img)
     return [out], "numpy"
+
+
+POLY_ALPHA, POLY_EDGE = 0.42, 0.045       # opacity of one face; edge radius in Å
+
+
+def _blend_polyhedra(img, depth, polyhedra, colors, px_of, scale, light):
+    """Half-transparent convex polyhedra over the picture, farthest face first. Whatever solid
+    (ball, bond) lies in front of a face stays in front; edges are thin solid lines."""
+    from scipy.spatial import ConvexHull
+    H, W = depth.shape
+    faces = []
+    for el, P in polyhedra:
+        hull = ConvexHull(P)
+        base = np.array(_hex_rgb(colors[el]))
+        middle = P.mean(axis=0)
+        # triangles of one flat face share an equation: only edges between different planes are drawn
+        planes = {}
+        for tri, eq in zip(hull.simplices, hull.equations):
+            planes.setdefault(tuple(np.round(eq, 3)), []).append(tri)
+        for eq, tris in planes.items():
+            n = np.array(eq[:3])
+            shade = 0.55 + 0.45 * abs(float(n @ light))
+            col = np.clip(base * shade + 0.10, 0, 1)
+            count = {}
+            for t in tris:
+                for a, b in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])):
+                    count[frozenset((a, b))] = count.get(frozenset((a, b)), 0) + 1
+            rim = [tuple(e) for e, k in count.items() if k == 1]
+            faces.append((P[np.unique(np.concatenate(tris))].mean(axis=0)[2], [P[t] for t in tris],
+                          [(P[a], P[b]) for a, b in rim], col, np.clip(base * 0.55, 0, 1)))
+    faces.sort(key=lambda f: f[0])                          # z towards the viewer: far ones first
+    for _, tris, rim, col, edge in faces:
+        for T in tris:
+            _paint(img, depth, np.array([px_of(p) for p in T]), T[:, 2], col, POLY_ALPHA, H, W)
+        for a, b in rim:
+            (xa, ya), (xb, yb) = px_of(a), px_of(b)
+            L = math.hypot(xb - xa, yb - ya)
+            if L < 1e-6:
+                continue
+            off = np.array([-(yb - ya), xb - xa]) / L * POLY_EDGE * scale / 2
+            q = np.array([[xa, ya] + off, [xb, yb] + off, [xb, yb] - off, [xa, ya] - off])
+            z = np.array([a[2], b[2], b[2], a[2]]) + 0.02
+            _paint(img, depth, q[:3], z[:3], edge, 0.85, H, W)
+            _paint(img, depth, q[[0, 2, 3]], z[[0, 2, 3]], edge, 0.85, H, W)
+
+
+def _paint(img, depth, xy, z, color, alpha, H, W):
+    """Blend one triangle (pixel corners xy, camera heights z) where nothing solid is in front."""
+    xa, xb = max(int(xy[:, 0].min()), 0), min(int(xy[:, 0].max()) + 2, W)
+    ya, yb = max(int(xy[:, 1].min()), 0), min(int(xy[:, 1].max()) + 2, H)
+    if xb <= xa or yb <= ya:
+        return
+    (x0, y0), (x1, y1), (x2, y2) = xy
+    det = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2)
+    if abs(det) < 1e-9:
+        return
+    X, Y = np.meshgrid(np.arange(xa, xb) + 0.5, np.arange(ya, yb) + 0.5)
+    l0 = ((y1 - y2) * (X - x2) + (x2 - x1) * (Y - y2)) / det
+    l1 = ((y2 - y0) * (X - x2) + (x0 - x2) * (Y - y2)) / det
+    l2 = 1 - l0 - l1
+    t = 50.0 - (l0 * z[0] + l1 * z[1] + l2 * z[2])          # same depth measure as the ray-caster
+    sl = (slice(ya, yb), slice(xa, xb))
+    ok = (l0 >= 0) & (l1 > 0) & (l2 > 0) & (t < depth[sl])
+    part = img[sl]
+    part[ok] = part[ok] * (1 - alpha) + np.asarray(color, np.float32) * alpha
 
 
 # ------------------------------------------------------------------ ase / povray
@@ -631,7 +756,8 @@ def compare_sheet(pictures, path, ncols: int = 4, cell_cm: float = 6.0) -> Path:
 # ------------------------------------------------------------------ driver
 
 def render_all(path, out_dir, name, colors, *, smiles=None, molfile=None, radii=None, bonds=None,
-               supercell=(1, 1, 1), view=(25.0, 15.0), packages=None, px=None) -> list[Row]:
+               supercell=(1, 1, 1), view=(25.0, 15.0), packages=None, px=None, polyhedra=None,
+               hide=(), cell_frame=True) -> list[Row]:
     """Draw the structure with every package in `packages` (default: all) that can run.
 
     path        structure file (CIF, POSCAR/CONTCAR, xyz, ...) or None when smiles/molfile is given
@@ -651,7 +777,8 @@ def render_all(path, out_dir, name, colors, *, smiles=None, molfile=None, radii=
                 f.unlink()
     stem = pic_dir / name
     s = make_scene(path, colors, smiles=smiles, molfile=molfile, radii=radii, bonds=bonds,
-                   supercell=supercell, view=view, px=px)
+                   supercell=supercell, view=view, px=px, polyhedra=polyhedra, hide=hide,
+                   cell_frame=cell_frame)
     kind = "crystal" if s.periodic else "molecule"
     rows = []
     for tag in tags:
@@ -683,6 +810,61 @@ def render_all(path, out_dir, name, colors, *, smiles=None, molfile=None, radii=
     for ln in lines:
         print("  " + ln)
     return rows
+
+
+def save(folder, structure=None, *, smiles=None, molfile=None, modes=None, packages=None, **settings):
+    """Draw the structure of a figure folder and put the picture into figures/, like any other figure.
+
+    structure  file in <folder>/data/ (CONTCAR, CIF, xyz ...); or smiles= / molfile= for a molecule
+    packages   None: raycast when polyhedra are asked for, otherwise every installed package for
+               the user to compare; ("raycast",): that one only
+    settings   polyhedra, view, supercell, bonds, radii, hide, cell_frame (see render_all)"""
+    import tempfile
+    import pubstyle as ps
+    folder = Path(folder).resolve()
+    name, modes = folder.name, ps._modes(modes or ps.MODES)
+    if ps._STATE["capture"] is not None:               # a composite is collecting its panels
+        ps._STATE["capture"].append(("picture", None, name, folder))
+        return
+    path = folder / "data" / structure if structure else None
+    if path is not None and not path.exists():
+        sys.exit(f"data/{structure} is missing: copy the structure file into {folder / 'data'}")
+    mol = str(folder / "data" / molfile) if molfile else None
+    if path is None and not (smiles or mol):
+        sys.exit("give a structure file, SMILES or MOLFILE at the top of plot.py")
+    if packages is None and settings.get("polyhedra"):
+        packages = ("raycast",)
+    single = packages is not None and len(packages) == 1
+    if settings.get("polyhedra") and tuple(packages) != ("raycast",):
+        sys.exit("only raycast draws polyhedra: set PACKAGES = (\"raycast\",) or POLYHEDRA = None")
+    keep = folder / "packages"
+    if keep.is_dir():
+        shutil.rmtree(keep)
+    elements = elements_of(path, smiles, mol)
+    results = {}
+    with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as stage:
+        try:
+            for mode in modes:
+                ps.apply(mode=mode)
+                reg = ps.ColorRegistry()
+                out = Path(tmp) / mode
+                rows = render_all(path, out, mode, {e: reg.color(e) for e in elements}, smiles=smiles,
+                                  molfile=mol, packages=packages, **settings)
+                stem = ps.file_stem(name, mode, modes)
+                done = [out / f for r in rows if r.status == "OK" for f in r.files] if single else \
+                       ([out / f"{mode}_compare.png"] if (out / f"{mode}_compare.png").exists() else
+                        [p for p in (out / "packages").glob("*.png")][:1])
+                for f in done:
+                    shutil.copy2(f, Path(stage) / (stem + f.suffix))
+                results[mode] = [f"FAIL {r.tag}: {r.note}" for r in rows if r.status == "FAILED" and single] \
+                    or (["PASS picture"] if done else ["FAIL nothing was drawn: " + "; ".join(r.note for r in rows)])
+                if not single:
+                    keep.mkdir(exist_ok=True)
+                    for f in [*(out / "packages").glob("*"), out / f"{mode}_packages.txt"]:
+                        shutil.copy2(f, keep / f.name)
+        finally:
+            ps.apply(mode="normal")
+        ps.publish(folder, name, stage, results)
 
 
 if __name__ == "__main__":

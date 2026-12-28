@@ -22,6 +22,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import pubstyle as ps  # noqa: E402
+import pubplots as pl  # noqa: E402
 
 root = Path(sys.argv[1] if len(sys.argv) > 1 else "demo_output")
 
@@ -71,7 +72,7 @@ def run(mode: str) -> None:
     for n in range(3):
         ax.plot(k, 3.0 + 0.8 * n + 0.7 * np.sin(np.pi * k / 3 * (n + 1)) ** 2, color="0.15", lw=ps.DATA_LW)
     for x in kt[1:-1]:
-        ax.axvline(x, color="0.6", lw=ps.FRAME_LW)
+        ax.axvline(x, color="0.6", lw=ps.DATA_LW)
     ax.axhline(0, **ps.REFERENCE_LINE)
     ax.plot([0], [0.0], "o", color=ps.CATEGORICAL[1], ms=5, clip_on=False, zorder=3)
     ax.plot([0], [3.0], "o", color=ps.CATEGORICAL[0], ms=5, clip_on=False, zorder=3)
@@ -133,44 +134,20 @@ def run(mode: str) -> None:
     save(fig, "04_rdf_synthetic_data")
 
     # ---------------------------------------------------------------- MSD
-    t = np.linspace(0, 50, 400)
-    temps = [600, 700, 800, 900, 1000]
+    lag = np.geomspace(0.05, 1000, 300)
+    temps = np.array([600, 700, 800, 900, 1000])
+    D = 0.05 * np.exp(-0.25 / 8.617e-5 * (1 / temps - 1 / 1000))         # Å^2/ps
+    curves = {f"{T} K": 6 * d * lag + 1.1 * (1 - np.exp(-lag / 0.3)) for T, d in zip(temps, D)}
     fig, ax = ps.new_figure()
-    ymax = 0
-    for T, col in reversed(list(zip(temps, ps.ordered_colors(len(temps))))):
-        D = 0.02 * np.exp(-0.25 / 8.617e-5 * (1 / T - 1 / 1000))
-        y = 6 * D * t + 0.8 * (1 - np.exp(-t / 0.5))
-        ax.plot(t, y, color=col, label=f"{T} K")
-        ymax = max(ymax, y.max())
-    ax.axvspan(5, 40, color="0.92", zorder=0, lw=0)
-    ax.set_xlim(0, 50)
-    ps.nice_limits(ax, ymax)
-    ax.set_xlabel("Time (ps)")
-    ax.set_ylabel(r"Li MSD (${\rm \AA}^{\rm 2}$)")
+    pl.msd(ax, lag, dict(reversed(curves.items())), dict(zip(curves, ps.ordered_colors(len(curves)))), fit=(50, 400))
     ps.place_legend(ax)
     save(fig, "05_msd_synthetic_data")
 
     # ---------------------------------------------------------------- Arrhenius
-    invT = np.array([1.0, 1.111, 1.25, 1.429, 1.667])
-    logD = -4.2 - 1.26 * (invT - 1.0) + np.array([0.03, -0.02, 0.02, -0.03, 0.01])
-    (slope, icpt), cov = np.polyfit(invT, logD, 1, cov=True)
-    ea = -slope * 8.617e-5 * 1000 * np.log(10)
-    ea_err = np.sqrt(cov[0, 0]) * 8.617e-5 * 1000 * np.log(10)
+    y = D * 1e-4 * np.array([1.05, 0.97, 1.04, 0.95, 1.02])               # cm^2/s
     fig, ax = ps.new_figure(top_axis=True)
-    xx = np.linspace(0.9, 3.45, 50)
-    ax.plot(xx, slope * xx + icpt, color=reg.color("Linear fit", "series"), lw=ps.DATA_LW, ls="--", label="Linear fit")
-    ax.plot(invT, logD, "o", color=reg.color("MD", "series"), mfc="white", label="MD")
-    ax.plot([1000 / 300], [slope * 1000 / 300 + icpt], "D", color=reg.color("MD", "series"), label="Extrapolated, 300 K")
-    ps.place_text(ax, rf"$E_{{\rm a}}$ = {ea:.2f} ± {ea_err:.2f} eV", prefer="bottom")
-    ax.set_xlim(0.9, 3.5)
-    ps.nice_limits(ax, -3.9, data_min=-7.6, start_at_zero=False, headroom=0.0)
-    ax.set_xlabel(r"1000/$T$ (K$^{\rm {-}1}$)")
-    ax.set_ylabel(r"log$_{\rm 10}$($D$/cm$^{\rm 2}$ s$^{\rm {-}1}$)")
-    top = ax.secondary_xaxis("top", functions=(lambda x: 1000 / np.maximum(x, 1e-6),
-                                               lambda T: 1000 / np.maximum(T, 1e-6)))
-    top.set_xticks([1000, 600, 400, 300])
-    top.minorticks_off()
-    top.set_xlabel(r"$T$ (K)")
+    ea, ea_err, _ = pl.arrhenius(ax, temps, y, label="MD", extrapolate=300)
+    ps.place_text(ax, rf"$E_{{\rm a}}$ = {ea:.2f} ± {ea_err:.2f} eV", x_range=(1.0, 2.4), y_range=(6e-9, 1e-6))
     ps.place_legend(ax)
     save(fig, "06_arrhenius_synthetic_data")
 
@@ -195,7 +172,7 @@ def run(mode: str) -> None:
     err = np.array([0.02, 0.03, 0.02])
     fig, ax = ps.new_figure()
     xs = np.arange(len(names))
-    ax.bar(xs, vals, width=0.6, color=[reg.color(n, "structure") for n in names], edgecolor="0.2", lw=ps.FRAME_LW,
+    ax.bar(xs, vals, width=0.6, color=[reg.color(n, "structure") for n in names], edgecolor="0.2", lw=ps.DATA_LW,
            yerr=err, capsize=3, error_kw=dict(lw=ps.DATA_LW))
     for xi, v, er in zip(xs, vals, err):
         ax.annotate(f"{v:.2f}", xy=(xi, v + er), xytext=(0, 3), textcoords="offset points",

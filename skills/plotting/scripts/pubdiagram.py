@@ -3,17 +3,16 @@ computer-science architectures. Drawn in Typst with the fletcher package and the
 diagram style (stormy.typ), so they match the plots: Arial bold, 7 pt text in boxes, 6 pt
 notes, 1 pt lines, the Lancet colours, normal and soft modes.
 
-One copy lives in each project next to pubstyle.py (<figure root>/_style/pubdiagram.py, with
+One copy lives in each project next to pubstyle.py (figures/_src/_style/pubdiagram.py, with
 stormy.typ beside it); init_figure.py keeps both in step with the skill. The plot.py that
 `init_figure.py <project> <name> --diagram` makes is just
 
     import pubdiagram as pd
     pd.render(HERE, WIDTH, MODES)        # compiles diagram.typ of this folder
 
-Output, like every other figure (pubstyle 0.10.0 layout):
-    output/<name>_<mode>.png (600 dpi) and .pdf (vector, text kept as text), output/checks.txt;
-    `python plot.py --submit` adds .svg, a 1200-dpi .tif and _transparent.png.
-A diagram without FAIL is copied to <figure root>/_preview/.
+Output, like every other figure: figures/<name>[_<mode>].png (600 dpi) and .pdf (vector, text
+kept as text); `python plot.py --submit` adds .svg, a 1200-dpi .tif and _transparent.png in
+figures/_submit/. A diagram with a FAIL stays in _src/<name>/draft/ with its checks.txt.
 
 Checks (measured on the compiled PDF, not on the source):
     font     every embedded font is Arial (Typst math $...$ and characters Arial lacks
@@ -32,12 +31,13 @@ import io
 import json
 import re
 import sys
+import tempfile
 import zlib
 from pathlib import Path
 
 import pubstyle as ps
 
-DIAGRAM_VERSION = "0.1.0"
+DIAGRAM_VERSION = "0.2.0"   # 0.2.0: flat layout of pubstyle 1.0.0
 FLETCHER = "0.5.8"           # pinned in stormy.typ; 0.6 changed the shape API
 
 # widest diagram allowed for each journal layout, cm (printed at 100 %)
@@ -141,24 +141,31 @@ def _tiff(png: bytes, path: Path) -> None:
         bg.save(path, format="TIFF", compression="tiff_lzw", dpi=(ps.TIFF_DPI, ps.TIFF_DPI))
 
 
+def _ext(stem: Path, ending: str) -> Path:
+    """stem + ending; with_suffix() would cut a name that contains a dot (Li1.5_DOS)."""
+    return stem.with_name(stem.name + ending)
+
+
 def render(folder: str | Path = ".", width: str = "double", modes=ps.MODES, formats=None,
            source: str = SOURCE, name: str | None = None) -> dict[str, list[str]]:
-    """Compile <folder>/diagram.typ in every colour mode into <folder>/output/ and check it.
+    """Compile <folder>/diagram.typ in every colour mode into the figure root and check it.
     width: 'single' (8.3 cm), 'onehalf' (12 cm) or 'double' (17.4 cm), the widest the
     diagram may be at print size. Returns {mode: checks}."""
-    typst = _typst()
     folder = Path(folder).resolve()
     name = name or folder.name
+    modes = ps._modes(modes)
+    if ps._STATE["capture"] is not None:           # a composite is collecting its panels
+        ps._STATE["capture"].append(("picture", None, name, folder))
+        return {}
+    typst = _typst()
     src = folder / source
     if not src.exists():
         raise SystemExit(f"{src} is missing; nothing was drawn.")
     if width not in WIDTH_CM:
         raise ValueError(f"width must be one of {tuple(WIDTH_CM)}, got {width!r}")
-    modes = tuple(modes)
-    if not modes or any(m not in ps.MODES for m in modes) or len(set(modes)) != len(modes):
-        raise ValueError(f"modes must be a non-empty selection of {ps.MODES}, got {modes!r}")
     formats = ps._formats(formats)
-    out = ps.prepare_output(folder, name)
+    tmp = tempfile.TemporaryDirectory()
+    out = Path(tmp.name)
     font, standin = ps._pick_font()
     common = dict(root=str(folder.parent), font_paths=_font_dirs(font))
     results = {}
@@ -167,41 +174,36 @@ def render(folder: str | Path = ".", width: str = "double", modes=ps.MODES, form
             ps.apply(mode=mode)
             inputs = {"mode": mode, "font": font,
                       "palette": json.dumps([ps.tone(c) for c in ps.CATEGORICAL])}
-            stem = out / f"{name}_{mode}"
+            stem = out / ps.file_stem(name, mode, modes)
             try:
                 pdf, warnings = typst.compile_with_warnings(str(src), format="pdf", sys_inputs=inputs, **common)
             except typst.TypstError as exc:
                 raise SystemExit(f"Typst could not compile {src.name}:\n{exc}") from None
-            stem.with_suffix(".pdf").write_bytes(pdf)
-            checks = check_diagram(stem.with_suffix(".pdf"), warnings, font, standin, width)
+            _ext(stem, ".pdf").write_bytes(pdf)
+            checks = check_diagram(_ext(stem, ".pdf"), warnings, font, standin, width)
             if "pdf" not in formats:
-                stem.with_suffix(".pdf").unlink()
+                _ext(stem, ".pdf").unlink()
             if "png" in formats:
-                typst.compile(str(src), output=str(stem.with_suffix(".png")), format="png", ppi=600,
+                typst.compile(str(src), output=str(_ext(stem, ".png")), format="png", ppi=600,
                               sys_inputs=inputs, **common)
             if "transparent" in formats:
-                typst.compile(str(src), output=str(out / f"{name}_{mode}_transparent.png"), format="png",
+                typst.compile(str(src), output=str(_ext(stem, "_transparent.png")), format="png",
                               ppi=600, sys_inputs={**inputs, "transparent": "1"}, **common)
             if "svg" in formats:
-                typst.compile(str(src), output=str(stem.with_suffix(".svg")), format="svg",
+                typst.compile(str(src), output=str(_ext(stem, ".svg")), format="svg",
                               sys_inputs=inputs, **common)
                 checks.append("NOTE svg: Typst writes text as outlines (looks right everywhere, "
                               "not editable as text); edit text in the PDF")
             if "tif" in formats:
                 png = typst.compile(str(src), format="png", ppi=ps.TIFF_DPI, sys_inputs=inputs, **common)
-                _tiff(png, stem.with_suffix(".tif"))
+                _tiff(png, _ext(stem, ".tif"))
             results[mode] = checks
-            print(f"[{name}_{mode}]")
-            for line in checks:
-                print("  " + line)
+            ps.print_checks(stem.name, checks)
     finally:
         ps.apply(mode="normal")
-    ps.write_checks(out, results)
-    failed = any(c.startswith("FAIL") for r in results.values() for c in r)
-    if failed:
-        print("  -> fix every FAIL before showing this diagram to the user")
-    pngs = [out / f"{name}_{m}.png" for m in modes] if "png" in formats else []
-    ps.publish_preview(folder, pngs, not failed)
+    ps.publish(folder, name, out, results,
+               submit=[f.name for f in out.iterdir() if ps._is_submit_only(f.name)])
+    tmp.cleanup()
     return results
 
 

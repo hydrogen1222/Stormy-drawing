@@ -5,26 +5,24 @@
 # ///
 """__FIGURE_NAME__
 
-Diagram (flowchart, workflow, architecture). The drawing itself is diagram.typ in this folder
-(Typst + fletcher, style figures/_style/stormy.typ); this script compiles and checks it.
-Run in this folder:  uv run plot.py   (or: python plot.py)
-For submission:      python plot.py --submit   (adds .svg, 1200-dpi .tif, transparent .png)
-Live preview while editing: open diagram.typ in VS Code with the Tinymist extension.
-What the diagram shows: README.md.
+说明: __WHAT_IT_SHOWS__
+来源: __WHERE_THE_CONTENT_CAME_FROM__
+改动:
 """
+# 图画在 diagram.typ 里（Typst + fletcher，函数见 references/diagrams.md），这里只编译和检查。
+# 来源 = 流程、模块名、参数取自哪篇论文、哪个计算目录，或"用户口述"。
+# 运行: uv run plot.py（或 python plot.py）；边改边看：VS Code 装 Tinymist，打开 diagram.typ
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "_style"))   # figures/_style/pubdiagram.py, stormy.typ
+sys.path.insert(0, str(HERE.parent / "_style"))
+import pubstyle as ps  # noqa: E402
 import pubdiagram as pd  # noqa: E402
 
-# widest the diagram may be at print size: "single" (8.3 cm), "onehalf" (12 cm), "double" (17.4 cm)
-WIDTH = "double"
-# colour modes to draw. Both by default; the user picks one. Once they have, keep only
-# that one here, e.g. MODES = ("soft",), and write the choice into README.md.
-MODES = ("normal", "soft")
+ps.require_filled(__file__)
 
-# writes output/<folder name>_<mode>.png and .pdf, output/checks.txt; without FAIL also
-# copies the PNGs to figures/_preview/
+WIDTH = "double"             # 按原大印刷时最宽：single 8.3 cm / onehalf 12 cm / double 17.4 cm
+MODES = ("normal", "soft")   # 用户选定色调后只留一个，如 ("soft",)，文件名就不带后缀
+
 pd.render(HERE, WIDTH, MODES)
